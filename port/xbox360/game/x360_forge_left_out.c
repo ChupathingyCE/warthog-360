@@ -8,8 +8,11 @@ makes, so they answer as a game with no AI packs and no layout would.
 Nothing here runs while Forge is off.
 */
 
+#include <stdio.h>
+
 #include "cseries.h"
 #include "halo_port_features.h"
+#include "forge_ai_tags.h"
 
 #ifdef HALO_CONSOLE_NO_FORGE
 
@@ -61,6 +64,37 @@ short forge_ai_tags_faction_of(long tag_index)
 {
 	(void)tag_index;
 	return NONE;
+}
+
+/* (OTHER MAPS: no map's objects to bring in) */
+long forge_ai_tags_catalog(char const *map, struct forge_ai_catalog_entry const **entries)
+{
+	(void)map;
+	if (entries)
+		*entries = NULL;
+	return 0;
+}
+
+boolean forge_ai_tags_map_readable(char const *map)
+{
+	(void)map;
+	return FALSE;
+}
+
+long forge_ai_tags_import(char const *map, unsigned long group_tag, char const *path, char *why, int why_size)
+{
+	(void)map;
+	(void)group_tag;
+	(void)path;
+	if (why && why_size > 0)
+		snprintf(why, (size_t)why_size, "%s", "not on this console");
+	return NONE;
+}
+
+boolean forge_ai_tags_imported(long tag_index)
+{
+	(void)tag_index;
+	return FALSE;
 }
 
 void game_engine_vehicle_home_forget(long object_index)

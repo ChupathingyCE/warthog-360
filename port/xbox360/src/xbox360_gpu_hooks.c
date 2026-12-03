@@ -82,3 +82,22 @@ void halo_resource_wait(D3DResource *resource)
 	if (halo_resource_busy(resource))
 		frame_wait(resource->Lock);
 }
+
+/* A texture's first level as RGBA bytes: xbox_textures.c leaves its reader
+out on the consoles (HALO_CONSOLE_NO_GUIDE), but modern_lighting.c still
+names it, from the ray tracer's texture list (halo_ml_rt_texture). The ray
+tracer never starts here (posix_modern_lighting_rt.c's ml_rt_start is 0
+without Vulkan, and the setting is desktop only), so that call is never
+made: nothing to read. Goes away once modern_lighting.c leaves its real half
+out on the OpenGL layer consoles. */
+#ifdef HALO_CONSOLE_NO_GUIDE
+unsigned char *xgpu_texture_rgba_palette(const DWORD *resource, const D3DCOLOR *palette, unsigned long *width,
+	unsigned long *height)
+{
+	(void)resource;
+	(void)palette;
+	*width = 0;
+	*height = 0;
+	return NULL;
+}
+#endif

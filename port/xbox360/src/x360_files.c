@@ -246,6 +246,24 @@ int posix_rename_directory(const char *from, const char *to)
 	return 0;
 }
 
+/* (as on Windows: the descriptor's handle flushed, FlushFileBuffers) */
+int posix_sync(int descriptor)
+{
+	HANDLE handle = (HANDLE)_get_osfhandle(descriptor);
+
+	if (handle == INVALID_HANDLE_VALUE)
+	{
+		errno = EBADF;
+		return -1;
+	}
+	if (!FlushFileBuffers(handle))
+	{
+		errno = x360_errno_from_error(GetLastError());
+		return -1;
+	}
+	return 0;
+}
+
 /* (as on Windows: MoveFileEx replaces a file there, plain MoveFile never does) */
 int posix_replace_file(const char *from, const char *to)
 {
