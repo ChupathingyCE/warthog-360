@@ -300,6 +300,13 @@ def add_arguments(parser: Any) -> None:
         "(default: XDK_DIR, or OXDK360's search)",
     )
     parser.add_argument(
+        "--x360-shader-cache-build",
+        action="store_true",
+        help="`ninja xbox360` makes the shader cache's generator, not a build to ship: the game's shader prep "
+        "(HALO_CONSOLE_SHADER_PREP) kept in, so debug.draw_every_shader draws each map's every shader at its "
+        "first frame (tools/xbox360_shader_cache.sh)",
+    )
+    parser.add_argument(
         "--x360-renderer",
         choices=("gl", "native"),
         default="gl",
@@ -531,6 +538,10 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
     # timers and the bring-up logs; off by default, so a normal build shows
     # no debug drawing
     defines = console_defines(sln)
+    # --x360-shader-cache-build: the shader cache's generator, with the
+    # game's shader prep (debug.draw_every_shader) kept in
+    shader_cache_build = ["-DHALO_CONSOLE_SHADER_PREP"] if getattr(sln.args, "x360_shader_cache_build", False) else []
+    defines.extend(shader_cache_build)
     players_flag = next(define for define in defines if define.startswith("-DHALO_CONSOLE_PLAYERS="))
     # the game's file names as the game spells them ("source/game/game.c"):
     # the log's and the asserts' names stay the desktop builds'
@@ -608,6 +619,7 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
         "-DHALO_WINDOW_TRANSLATED",
         *CONSOLE_FLAGS,
         *(["-DHALO_CONSOLE_DEBUG_TOOLS"] if getattr(sln, "console_debug_tools", False) else []),
+        *shader_cache_build,
         # the build's players (--console-players), which the console list's
         # request asks for (include/x360_game_list.h), as the game units have
         players_flag,

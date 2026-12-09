@@ -967,6 +967,16 @@ void *SDL_GL_GetProcAddress(const char *name)
 	return x360_gl_function(name);
 }
 
+#ifdef HALO_CONSOLE_SHADER_PREP
+/* (the shader cache's generator, --x360-shader-cache-build: the game's
+shader prep asks for parallel compiles, which the GL layer has none of) */
+int SDL_GL_ExtensionSupported(const char *extension)
+{
+	(void)extension;
+	return 0;
+}
+#endif
+
 /* (the audio device: x360_audio.c) */
 
 /* a path as the player finds it: a relative one is below the title's folder,

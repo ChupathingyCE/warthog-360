@@ -92,10 +92,18 @@ static void text_append(struct text *text, const char *format, ...)
 
 /* ---------- varyings: one TEXCOORD number per name, for every shader */
 
-#define MAXIMUM_VARYINGS 12
+#define MAXIMUM_VARYINGS 16
 
-static char varying_names[MAXIMUM_VARYINGS][32];
-static int varying_count;
+/* The game's varyings (nv2a_vsh.c, nv2a_psh.c) have fixed numbers: taken
+as they came, the numbers hung on which shader a run translated first, so
+one GLSL text could get another HLSL text, and another name in the drive's
+shader cache (x360_shader_cache.c), from one run to the next. Any other
+name takes the next number free, as it comes. */
+static char varying_names[MAXIMUM_VARYINGS][32] =
+{
+	"xD0", "xD1", "xB0", "xB1", "xT0", "xT1", "xT2", "xT3", "xFog", "xWorldNormal", "xWorldPosition"
+};
+static int varying_count = 11;
 
 static int varying_index(const char *name)
 {
@@ -258,20 +266,11 @@ static void translate_body(struct text *out, const char *body, int vertex)
 			name[length] = '\0';
 			after = skip_space(cursor + length);
 			cursor += length;
-			if (!strcmp(name, "clamp") && vertex && out->length >= 2 && !strcmp(out->buffer + out->length - 2, "c["))
-			{
-				/* a relative constant, c[clamp(a0 + n, 0, m)]: the console's
-				compiler faults on the clamp of an integer address, and the
-				hardware reads zero past the constants anyway */
-				int offset = 0, consumed = 0;
-
-				if (sscanf(after, "(a0 + %d, 0, %*d)%n", &offset, &consumed) >= 1 && consumed > 0)
-				{
-					text_append(out, "a0 + %d", offset);
-					cursor = after + consumed;
-					continue;
-				}
-			}
+			/* (a relative constant, c[clamp(a0 + n, 0, m)], stays as it is:
+			the console's compiler takes it. A rewrite to c[a0 + n] here
+			never matched under the console's sscanf, so the console has
+			always compiled the clamp, and a host matching it named the
+			shader cache's files otherwise: tests/shader_cache_test.c) */
 			if (*after == '(' && (replacement = constructor(name)) != NULL)
 				text_append(out, "%s", replacement);
 			else if (*after == '(' && (replacement = function_name(name)) != NULL)

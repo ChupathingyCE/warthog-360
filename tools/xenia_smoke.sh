@@ -24,9 +24,10 @@
 # --display   an X display to run on; without one, the test starts its own
 #             Xvfb (Xenia needs a window, and Vulkan: a GPU's, or Mesa's
 #             llvmpipe on the CPU, which is slow but enough)
-# --put       a file put in the game's folder before each boot (config.toml
-#             for settings, gl.txt for a developer-tools build's switches);
-#             may be given more than once. Pictures the game writes there
+# --put       a file or folder put in the game's folder before each boot
+#             (config.toml for settings, gl.txt for a developer-tools
+#             build's switches, a shaders folder); may be given more than
+#             once. Pictures the game writes there
 #             (*.raw) are kept with the phase's logs
 # --shots-every a screenshot of the display every N seconds while a phase
 #             runs, and one more at its end, in the phase's shots folder
@@ -299,7 +300,7 @@ phase() {
 	fi
 	rm -rf "$game"/*.raw "$game/glsl"
 	for put in "${puts[@]+"${puts[@]}"}"; do
-		cp "$put" "$game/"
+		cp -R "$put" "$game/"
 	done
 	echo "$name: starting Xenia"
 	DISPLAY=$display XENIA_RDWR_ROOT="$out/" LD_PRELOAD="$shim" "$xenia" --gpu=vulkan --apu=nop --allow_game_relative_writes=true \
