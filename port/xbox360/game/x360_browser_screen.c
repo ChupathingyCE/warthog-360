@@ -380,9 +380,14 @@ void browser_screen_open(
 /* a step held down: the event manager sends the d-pad's and the stick's
 direction every frame while it's held, so the list moved a row a frame.
 The first press moves at once; held, it waits, then repeats at a steady
-pace, as the menus do. The move to make now, or 0 */
+pace, as the menus do. A d-pad event says whether it is a new press
+(pressed) or still held (held): a held one never counts as a new press,
+however long the frame took, or a slow frame (over STEP_RELEASE_GAP, as
+while joining) stepped again. The move to make now, or 0 */
 static short held_move(
-	short move)
+	short move,
+	boolean pressed,
+	boolean held)
 {
 	static unsigned long last_event_time, last_step_time;
 	static short last_move;
@@ -392,7 +397,7 @@ static short held_move(
 
 	if (!move)
 		return 0;
-	if (move != last_move || now - last_event_time > STEP_RELEASE_GAP)
+	if (pressed || move != last_move || (!held && now - last_event_time > STEP_RELEASE_GAP))
 	{
 		result = move;
 		last_step_time = now;
@@ -414,10 +419,23 @@ void browser_screen_process(
 {
 	struct event_record event;
 	short move = 0;
+	boolean pressed = FALSE;
+	boolean held = FALSE;
 
 	take_list();
 	while (browser_screen.active && get_next_event(&event, NONE))
 	{
+		/* (the event manager sends a held button every frame: a d-pad
+		direction held steps at the menus' pace, held_move; every other
+		button acts once a press, as the menus' buttons do, or a held A,
+		Y, Start or B went through the panel and the list a frame at a
+		time) */
+		if (event.type == _browser_event_button && event.data.button.value != 1 &&
+			!(event.data.button.index >= _gamepad_binary_button_dpad_up &&
+				event.data.button.index <= _gamepad_binary_button_dpad_right))
+			continue;
+		pressed = event.type == _browser_event_button && event.data.button.value == 1;
+		held = event.type == _browser_event_button && event.data.button.value > 1;
 		if (event.type == _browser_event_left_stick && !console_link_panel_active())
 		{
 			if (event.data.stick.y == SHORT_MAX)
@@ -491,7 +509,7 @@ void browser_screen_process(
 			default: break;
 			}
 		}
-		move = held_move(move);
+		move = held_move(move, pressed, held);
 		if (move)
 		{
 			short selected = (short)PIN(browser_screen.selected + move, 0, MAX(0, browser_screen.count - 1));
