@@ -2284,7 +2284,7 @@ static DWORD vertex_type(const struct attribute *attribute, BOOL packed)
 	DWORD type;
 
 	if (packed)
-		type = debug.packed_float ? D3DDECLTYPE_FLOAT1 : D3DDECLTYPE_HEND3N;
+		type = debug.packed_float ? D3DDECLTYPE_FLOAT1 : D3DDECLTYPE_D3DCOLOR;
 	else if (attribute->type == GL_FLOAT)
 		type = attribute->size == 1 ? D3DDECLTYPE_FLOAT1 : attribute->size == 2 ? D3DDECLTYPE_FLOAT2 :
 			attribute->size == 3 ? D3DDECLTYPE_FLOAT3 : D3DDECLTYPE_FLOAT4;

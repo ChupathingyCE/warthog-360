@@ -1070,8 +1070,8 @@ static DWORD vertex_type(int format)
 	case _console_vertex_short2n: type = D3DDECLTYPE_SHORT2N; break;
 	case _console_vertex_short4n: type = D3DDECLTYPE_SHORT4N; break;
 	case _console_vertex_ubyte4n: type = D3DDECLTYPE_UBYTE4N; break;
-	/* (the translators' shaders take it unpacked: x360_glsl.c) */
-	case _console_vertex_normpacked3: type = D3DDECLTYPE_HEND3N; break;
+	/* (its four bytes, which the translators' shaders unpack: x360_glsl.c) */
+	case _console_vertex_normpacked3: type = D3DDECLTYPE_D3DCOLOR; break;
 	default: type = D3DDECLTYPE_FLOAT4; break;
 	}
 	/* (the stream's fetch constant has the byte order that counts; this one
