@@ -7,10 +7,15 @@ bits (the D-pad, Start, Back and the sticks' clicks are the same on both),
 A, B, X and Y become the Xbox's analog buttons, the shoulder buttons the
 white (left) and black (right) buttons, as the desktop builds map them
 (port/linux/src/xinput_sdl.c).
+
+debug.test_input "bot:<seed>" drives controller 1 for automated runs, as on
+the desktop builds: it walks and strafes, turns, fires every few seconds,
+jumps now and then and throws a grenade every seven seconds.
 */
 
 #include <xtl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "x360_port.h"
@@ -62,6 +67,46 @@ static int fake_pad(void)
 	return 0;
 }
 #endif
+/* (the game's settings: port_config.c) */
+int config_text(const char *name, char *text, size_t size);
+
+/* debug.test_input's seed for "bot:<seed>", or -1 for no bot */
+static long test_input_bot_seed(void)
+{
+	static long seed = -2;
+
+	if (seed == -2)
+	{
+		char text[64];
+
+		seed = -1;
+		if (config_text("debug.test_input", text, sizeof(text)) && !strncmp(text, "bot:", 4))
+		{
+			seed = atol(text + 4);
+			if (seed < 0)
+				seed = -seed;
+			x360_log("controller 1: debug.test_input bot, seed %ld", seed);
+		}
+	}
+	return seed;
+}
+
+/* the bot's controller at this moment: a pattern of its own for each seed */
+static void test_input_bot(long seed, struct x360_pad *pad)
+{
+	DWORD now = GetTickCount() + (DWORD)seed * 977;
+	DWORD walk = now % 4000, fire = now % 3000, grenade = (now + 2000) % 7000, jump = (now + 500) % 11000;
+
+	memset(pad, 0, sizeof(*pad));
+	pad->thumb_ly = walk < 3000 ? 22000 : 0;
+	pad->thumb_lx = (now / 5000) % 2 ? 12000 : -12000;
+	pad->thumb_rx = (short)(seed % 2 ? 9000 : -9000);
+	pad->thumb_ry = (now / 2500) % 2 ? 4000 : -4000;
+	pad->analog[XBOX_RIGHT_TRIGGER] = fire < 300 ? 255 : 0;
+	pad->analog[XBOX_LEFT_TRIGGER] = grenade < 200 ? 255 : 0;
+	pad->analog[XBOX_A] = jump < 150 ? 255 : 0;
+}
+
 static WORD last_buttons[XUSER_MAX_COUNT];
 static int button_logs;
 
@@ -74,6 +119,11 @@ int x360_pad_read(int port, struct x360_pad *pad)
 	memset(pad, 0, sizeof(*pad));
 	if (port < 0 || port >= XUSER_MAX_COUNT)
 		return 0;
+	if (port == 0 && test_input_bot_seed() >= 0)
+	{
+		test_input_bot(test_input_bot_seed(), pad);
+		return 1;
+	}
 	memset(&state, 0, sizeof(state));
 	result = XInputGetState((DWORD)port, &state);
 	if (result != ERROR_SUCCESS)
