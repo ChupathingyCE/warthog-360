@@ -53,6 +53,30 @@ void console_render_time(int entering)
 		x360_frame_counters.renderer_ticks += x360_ticks() - render_entered;
 }
 
+void __stdcall x360_frame_counters_block(unsigned long flags, int type, float clock_ms, unsigned long thread_time)
+{
+	struct x360_frame_counters *c = &x360_frame_counters;
+	double ms = clock_ms > 0.0f ? (double)clock_ms : 0.0;
+
+	(void)flags;
+	(void)thread_time;
+	c->gpu_waits++;
+	c->gpu_wait_ms += ms;
+	switch (type)
+	{
+	case D3DBLOCKTYPE_SWAP_THROTTLE:
+		c->gpu_swap_ms += ms;
+		break;
+	case D3DBLOCKTYPE_PRIMARY_OVERRUN:
+	case D3DBLOCKTYPE_SECONDARY_OVERRUN:
+		c->gpu_commands_ms += ms;
+		break;
+	default:
+		c->gpu_other_ms += ms;
+		break;
+	}
+}
+
 void x360_count_draw(void)
 {
 	x360_frame_counters.draws++;
@@ -98,6 +122,11 @@ void x360_frame_counters_present(const char *renderer)
 		"present %.2f; %lu MB free", renderer, frame_ms > 0.0 ? 1000.0 / frame_ms : 0.0, frame_ms,
 		frame_ms - renderer_ms, renderer_ms, front_ms, device_ms, present_ms,
 		(unsigned long)(memory.dwAvailPhys >> 20));
+	/* (the time blocked on the GPU, inside the device's time: a frame
+	that is mostly this is the GPU's, not the processor's) */
+	x360_log("frame (%s): waited on the GPU %.2f ms a frame (%.1f waits): swap %.2f, command buffer %.2f, "
+		"other %.2f", renderer, c->gpu_wait_ms / frames, (double)c->gpu_waits / frames, c->gpu_swap_ms / frames,
+		c->gpu_commands_ms / frames, c->gpu_other_ms / frames);
 	x360_log("frame (%s): a frame: %lu draws (%lu in effects), %lu clears, %lu resolves, %lu occlusion queries "
 		"(%lu waits), %lu render states, %lu sampler states, %lu textures, %lu+%lu constants, %lu shaders, "
 		"%lu declarations, %lu streams, %lu index buffers; copied %lu KB vertices, %lu KB indices, %lu KB texels; "

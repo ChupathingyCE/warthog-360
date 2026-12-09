@@ -23,6 +23,7 @@ gets the frame as drawn.
 #include <string.h>
 
 #include "x360_port.h"
+#include "x360_frame_counters.h"
 
 static D3DDevice *device;
 
@@ -98,7 +99,11 @@ void *x360_video_device(void)
 	if (FAILED(result))
 		device = NULL;
 	else
+	{
 		output_ramp_straight();
+		/* (the frame line's waits on the GPU: x360_frame_counters.c) */
+		D3DDevice_SetBlockCallback(device, 0, (D3DBLOCKCALLBACK)x360_frame_counters_block);
+	}
 	return device;
 }
 
