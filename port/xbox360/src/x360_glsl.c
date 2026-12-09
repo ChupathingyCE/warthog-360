@@ -17,8 +17,9 @@ in and out declarations, then functions. That is translated as text:
   w));
 - functions: GLSL's names for HLSL's (fract, mix, inversesqrt, texture);
 - NORMPACKED3 attributes, which GLSL unpacks with integer arithmetic shader
-  model 3 does not have, arrive unpacked (the vertex declaration's
-  10:11:11 format) and unpack_normpacked3 passes them on;
+  model 3 does not have, arrive as their four bytes (the vertex
+  declaration's D3DCOLOR, x360_gl.c and d3d8_x360.c) and unpack_normpacked3
+  takes the 11:11:10 fields from them with float arithmetic;
 - nv2a_finite (the game's xgpu.h), which tests a float's bits, becomes an
   isnan select.
 */
@@ -452,7 +453,19 @@ char *x360_glsl_to_hlsl(const char *source, int vertex)
 			/* (to the end of the function) */
 			const char *rest = skip_function(source, "vec4 unpack_normpacked3(");
 
-			text_append(&body, "float4 unpack_normpacked3(float4 p) { return float4(p.xyz, 1.0); }\n");
+			/* (D3DCOLOR gives the word's bytes 2, 1, 0, 3 over 255; x is
+			bits 0-10, y 11-21 and z 22-31, signed. The console's own
+			11:11:10 format, HEND3N, gave other values: the shadows' fade by
+			a surface's facing darkened walls, Xenia the same) */
+			text_append(&body, "float4 unpack_normpacked3(float4 c)\n{\n"
+				"\tfloat4 b = floor(c.zyxw * 255.0 + 0.5);\n"
+				"\tfloat x = b.x + fmod(b.y, 8.0) * 256.0;\n"
+				"\tfloat y = floor(b.y / 8.0) + fmod(b.z, 64.0) * 32.0;\n"
+				"\tfloat z = floor(b.z / 64.0) + b.w * 4.0;\n"
+				"\tx = x >= 1024.0 ? x - 2048.0 : x;\n"
+				"\ty = y >= 1024.0 ? y - 2048.0 : y;\n"
+				"\tz = z >= 512.0 ? z - 1024.0 : z;\n"
+				"\treturn float4(x / 1023.0, y / 1023.0, z / 511.0, 1.0);\n}\n");
 			if (rest)
 				cursor = rest;
 			continue;
