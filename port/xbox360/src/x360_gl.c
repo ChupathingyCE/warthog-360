@@ -269,6 +269,8 @@ static void debug_load(void)
 #define MAXIMUM_OBJECTS 8192
 #define TEXTURE_UNITS 16
 #define ATTRIBUTES 16
+/* (the lists the vertex declarations and bound shaders are kept in) */
+#define CACHE_BUCKETS 256
 #define BINDINGS 16
 #define MAXIMUM_LEVELS 14
 #define RING_VERTEX_SIZE (24 * 1024 * 1024)
@@ -528,8 +530,9 @@ static struct
 	int frame_half;
 	/* the frame being built, from 1 (never 0 in its low 16 bits: x360_gpu_reads.h) */
 	unsigned long frame_number;
-	/* vertex declarations made */
-	struct declaration_cache *declarations;
+	/* vertex declarations made, by their elements' hash
+	(declaration_get) */
+	struct declaration_cache *declarations[CACHE_BUCKETS];
 	/* the present blit's shaders */
 	D3DVertexShader *blit_vertex;
 	D3DPixelShader *blit_pixel;
@@ -2251,6 +2254,23 @@ static void constants_apply(struct program *program)
 
 /* ---------- draws */
 
+/* The vertex declarations and the vertex shaders bound to them are kept for
+the session, each found again by a hash of what makes it (CACHE_BUCKETS
+lists). They were one list each, walked from the newest whenever a draw's
+differed from the draw before it: a few hundred entries a map, and about a
+thousand after a few maps in a row (a tester's log at the end of a night of
+split screen), walked about a fifth of the draws. */
+static unsigned long cache_hash(unsigned long hash, const void *data, size_t size)
+{
+	const unsigned char *bytes = data;
+	size_t index;
+
+	/* (FNV-1a) */
+	for (index = 0; index < size; index++)
+		hash = (hash ^ bytes[index]) * 16777619UL;
+	return hash;
+}
+
 struct declaration_cache
 {
 	struct declaration_cache *next;
@@ -2307,9 +2327,12 @@ static D3DVertexDeclaration *declaration_get(const D3DVERTEXELEMENT9 *elements, 
 	static struct declaration_cache *last;
 	struct declaration_cache *entry;
 
+	unsigned long bucket;
+
 	if (last && last->count == count && !memcmp(last->elements, elements, sizeof(D3DVERTEXELEMENT9) * (size_t)count))
 		return last->declaration;
-	for (entry = gl.declarations; entry; entry = entry->next)
+	bucket = cache_hash(2166136261UL, elements, sizeof(D3DVERTEXELEMENT9) * (size_t)count) % CACHE_BUCKETS;
+	for (entry = gl.declarations[bucket]; entry; entry = entry->next)
 	{
 		if (entry->count == count && !memcmp(entry->elements, elements, sizeof(D3DVERTEXELEMENT9) * (size_t)count))
 		{
@@ -2331,8 +2354,8 @@ static D3DVertexDeclaration *declaration_get(const D3DVERTEXELEMENT9 *elements, 
 		terminated[count] = end;
 		entry->declaration = D3DDevice_CreateVertexDeclaration(terminated);
 	}
-	entry->next = gl.declarations;
-	gl.declarations = entry;
+	entry->next = gl.declarations[bucket];
+	gl.declarations[bucket] = entry;
 	return entry->declaration;
 }
 
@@ -2823,7 +2846,7 @@ struct bound_shader
 	struct bound_shader *next;
 };
 
-static struct bound_shader *bound_shaders;
+static struct bound_shader *bound_shaders[CACHE_BUCKETS];
 
 static D3DVertexShader *vertex_shader_bound(struct shader *shader, D3DVertexDeclaration *declaration,
 	const DWORD *strides, int stream_count)
@@ -2832,6 +2855,7 @@ static D3DVertexShader *vertex_shader_bound(struct shader *shader, D3DVertexDecl
 	static struct bound_shader *last;
 	struct bound_shader *entry;
 	static unsigned long made;
+	unsigned long bucket;
 
 	if (!shader->code)
 		return NULL;
@@ -2840,7 +2864,10 @@ static D3DVertexShader *vertex_shader_bound(struct shader *shader, D3DVertexDecl
 	{
 		return last->bound;
 	}
-	for (entry = bound_shaders; entry; entry = entry->next)
+	bucket = cache_hash(2166136261UL, &shader, sizeof(shader));
+	bucket = cache_hash(bucket, &declaration, sizeof(declaration));
+	bucket = cache_hash(bucket, strides, sizeof(entry->strides)) % CACHE_BUCKETS;
+	for (entry = bound_shaders[bucket]; entry; entry = entry->next)
 	{
 		if (entry->shader == shader && entry->declaration == declaration &&
 			!memcmp(entry->strides, strides, sizeof(entry->strides)))
@@ -2859,8 +2886,8 @@ static D3DVertexShader *vertex_shader_bound(struct shader *shader, D3DVertexDecl
 	entry->bound = D3DDevice_CreateVertexShader(((LPD3DXBUFFER)shader->code)->lpVtbl->GetBufferPointer((LPD3DXBUFFER)shader->code));
 	if (entry->bound)
 		D3DVertexShader_Bind(entry->bound, 0, declaration, entry->strides, NULL);
-	entry->next = bound_shaders;
-	bound_shaders = entry;
+	entry->next = bound_shaders[bucket];
+	bound_shaders[bucket] = entry;
 	if (++made == 1 || made % 100 == 0)
 		x360_log("gl: %lu vertex shader bindings (%d streams in the latest)", made, stream_count);
 	return entry->bound;
@@ -2884,6 +2911,9 @@ static BOOL setup_vertices(struct shader *vertex, unsigned long vertex_start, un
 	for (index = 0; index < BINDINGS; index++)
 		stream_of_binding[index] = -1;
 	memset(strides, 0, sizeof(strides));
+	/* (the elements' padding too: the declarations are found again by their
+	bytes, and a byte left from the stack made a copy of one already made) */
+	memset(elements, 0, sizeof(elements));
 	again.in_place = !deindex_indices && !draw_base_vertex;
 	for (index = 0; index < ATTRIBUTES; index++)
 	{

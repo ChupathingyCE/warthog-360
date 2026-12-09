@@ -42,6 +42,13 @@ struct x360_frame_counters
 	d3d8_gl.c: console_render_time), in the device layer below it (x360_gl.c
 	or d3d8_x360.c), and in the present */
 	unsigned long long renderer_ticks, device_ticks, present_ticks;
+	/* the game's thread blocked on the GPU inside Direct3D (its block
+	callback, x360_frame_counters_block): how often, and for how long in
+	milliseconds, by what it waited for (D3DBLOCKTYPE, grouped): the swap
+	(the frame before still to be shown: the TV's refresh, or a GPU behind),
+	the command buffer full, and memory or a fence the GPU still had */
+	unsigned long gpu_waits;
+	double gpu_wait_ms, gpu_swap_ms, gpu_commands_ms, gpu_other_ms;
 	/* frames, and the ticks between the first one's start and the last one's */
 	unsigned long frames;
 	unsigned long long frame_ticks;
@@ -69,6 +76,10 @@ static __inline unsigned long long x360_ticks(void)
 
 /* a draw made: counted, and in the effects part too when it runs */
 void x360_count_draw(void);
+
+/* Direct3D's block callback (D3DDevice_SetBlockCallback, set with the
+device: x360_video.c) */
+void __stdcall x360_frame_counters_block(unsigned long flags, int type, float clock_ms, unsigned long thread_time);
 
 /* a frame presented: counts it, and logs the period's line once it has run
 10 seconds; renderer names the device layer in the line */
