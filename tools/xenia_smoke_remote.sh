@@ -18,8 +18,8 @@
 # --logs      where the logs come back to here (default
 #             build/xbox360/xenia-smoke; replaced on each run)
 # --keep      leave the folder on the host
-# --put       a file here put in the game's folder there (config.toml,
-#             gl.txt); may be given more than once
+# --put       a file or folder here put in the game's folder there
+#             (config.toml, gl.txt, shaders); may be given more than once
 # Anything else goes to xenia_smoke.sh (--map, --seconds, --menu-seconds,
 # --timeout, --xenia-arg, --shots-every).
 #
@@ -89,7 +89,7 @@ scp -q -o BatchMode=yes "$xex" "$host:$work/default.xex"
 scp -q -o BatchMode=yes tools/xenia_smoke.sh "$host:$work/"
 if [ ${#puts[@]} -gt 0 ]; then
 	ssh_host "mkdir -p $(printf '%q' "$work/put")"
-	scp -q -o BatchMode=yes "${puts[@]}" "$host:$work/put/"
+	scp -q -r -o BatchMode=yes "${puts[@]}" "$host:$work/put/"
 fi
 
 args="--xenia $(remote_path "$xenia") --maps-root $(remote_path "$maps_root")"

@@ -43,6 +43,7 @@ the first time.
 
 #include "x360_port.h"
 #include "x360_glsl.h"
+#include "x360_shader_key.h"
 #include "x360_frame_counters.h"
 #include "x360_gpu_reads.h"
 
@@ -682,6 +683,9 @@ static BOOL gl_ready(void)
 	gl.ready = TRUE;
 	x360_log("gl: ready (EDRAM from tile %lu, rings %u MB and %u MB)", (unsigned long)gl.edram_next,
 		RING_VERTEX_SIZE >> 20, RING_INDEX_SIZE >> 20);
+	/* (the shader cache's version: tools/xbox360_shader_cache.sh reads the
+	XDK from it, for the host's check of the cache) */
+	x360_log("gl: shader cache version: %s", X360_SHADER_CACHE_VERSION);
 	return TRUE;
 }
 
@@ -2002,6 +2006,10 @@ static BOOL shader_compile(struct shader *shader)
 		shader_stats.compiled++;
 		X360_COUNT(shaders_made, 1);
 		shader_stats.compile_ms += GetTickCount() - started;
+		/* (one the shipped cache did not have: its file name, for the
+		next tools/xbox360_shader_cache.sh run) */
+		x360_log("gl: compiled %08lx%08lx.%s in %lu ms (not in game:\\shaders)", (unsigned long)(key >> 32),
+			(unsigned long)key, vertex ? "vsh" : "psh", (unsigned long)(GetTickCount() - started));
 		if (SUCCEEDED(result) && code && x360_shader_cache_store(key, vertex, code->lpVtbl->GetBufferPointer(code),
 			(unsigned long)code->lpVtbl->GetBufferSize(code)))
 		{

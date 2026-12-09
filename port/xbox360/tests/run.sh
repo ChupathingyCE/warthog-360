@@ -9,7 +9,10 @@
 #                                that the GL layer has every function the
 #                                game's renderer loads, and that every
 #                                render target the game draws into gets
-#                                EDRAM (edram_test.c)
+#                                EDRAM (edram_test.c), and that the shader
+#                                cache that ships with the build has a file
+#                                for every shader in its list
+#                                (shader_cache_test.c)
 #
 # CC picks the compiler (default: cc). The binaries go to build/xbox360-tests.
 # Run from this repository, with the game in chupathingyce/ (git submodule
@@ -93,4 +96,12 @@ done
 # (1920x1080 does not fit: its 3D view and depth alone take 3,264 of the
 # 2,048 tiles, so the console draws at 1280x720; shown, not required)
 "$OUT/edram_test" 1920x1080 || echo "$0: 1920x1080 does not fit EDRAM (the console draws at 1280x720)"
+# the shader cache that ships with the build: every shader in its list has
+# its compiled file, named as the console names it (shader_cache_test.c).
+# XDK_VER is the XDK the cache was made with (its runs' port.txt: "gl: shader
+# cache version: ... xdk N")
+XDK_VER=${XDK_VER:-21256}
+$CC -std=c99 -Wall -Wextra -Werror $SAN -D_XDK_VER=$XDK_VER -Iport/xbox360/src \
+	port/xbox360/tests/shader_cache_test.c port/xbox360/src/x360_glsl.c -o "$OUT/shader_cache_test"
+"$OUT/shader_cache_test" port/xbox360/shaders
 echo "$0: ok"
