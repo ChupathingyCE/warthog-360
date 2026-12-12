@@ -76,7 +76,8 @@ path=$(printf '#include "x360_game_list.h"\nGAME_LIST_PATH\n' |
 }
 # the EDRAM allocator (x360_gl.c's struct texture and its EDRAM section,
 # with Direct3D stood in for): every target the game draws into gets EDRAM,
-# at 1280x720 and with the sharper mirrors' screen-sized secondary target
+# at 1280x720 and with the sharper mirrors' screen-sized secondary target,
+# and again after the shadow maps and the 3D view are freed and made anew
 SRC=port/xbox360/src/x360_gl.c
 {
 	grep '^#define EDRAM_TILES ' "$SRC"
@@ -90,7 +91,7 @@ grep -q '^static BOOL texture_surface(' "$OUT/edram_under_test.inc" || {
 }
 $CC -std=c99 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter $SAN -I"$OUT" \
 	port/xbox360/tests/edram_test.c -o "$OUT/edram_test"
-for screen in 1280x720 1280x720-sharp-mirrors; do
+for screen in 1280x720 1280x720-sharp-mirrors 1280x720-settings; do
 	"$OUT/edram_test" $screen
 done
 # (1920x1080 does not fit: its 3D view and depth alone take 3,264 of the

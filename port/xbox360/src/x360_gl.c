@@ -470,10 +470,12 @@ struct texture
 	D3DSurface *surface;
 	BOOL depth_format;
 	BOOL unresolved;
-	/* a color target's EDRAM tiles; whether another target drew there since
-	(edram_claim), and whether its texture holds pixels a resolve gave it */
+	/* a target's EDRAM tiles, and whether they are its own (handed back
+	when it goes: edram_release) rather than another's it shares; whether
+	another target drew there since (edram_claim), whether its texture holds
+	pixels a resolve gave it, and whether "no EDRAM" was logged for it */
 	DWORD edram_base, edram_tiles;
-	BOOL edram_lost, resolved_once;
+	BOOL edram_own, edram_lost, resolved_once, edram_refused;
 	/* physical bytes Direct3D took for d3d (counted by x360_phys_account) */
 	unsigned long phys;
 	int phys_kind;
@@ -1457,12 +1459,12 @@ static void texture_defaults(struct texture *texture)
 	texture->anisotropy = 1.0f;
 }
 
-static void edram_forget(struct texture *texture);
+static void edram_release(struct texture *texture);
 
 static void texture_release(struct texture *texture)
 {
 	texture_memory_uncount(texture);
-	edram_forget(texture);
+	edram_release(texture);
 	if (texture->phys)
 		x360_phys_account(texture->phys_kind, -(long)texture->phys);
 	texture->phys = 0;
@@ -1824,6 +1826,120 @@ static BOOL edram_overlap(const struct texture *a, const struct texture *b)
 	return a->edram_base < b->edram_base + b->edram_tiles && b->edram_base < a->edram_base + a->edram_tiles;
 }
 
+/* Tiles handed back. The game frees its targets and makes new ones when
+display.shadow_resolution or the screen's scale changes (the menus' Video
+Setup). Their tiles used to stay taken, so after a change or two the new
+shadow maps had to share another target's tiles (each shadow then resolved
+and put back the whole 3D view), and a target too large to share got none:
+its draws went into the target bound last, over the 3D view's top left
+corner (warthog-360#70). A released target's own tiles now go back here,
+and a new target takes the smallest range that holds it before the tiles
+past gl.edram_next. */
+#define EDRAM_FREE_RANGES 32
+static struct
+{
+	DWORD base, tiles;
+} edram_free[EDRAM_FREE_RANGES];
+static int edram_free_count;
+/* the target that has the screen's back buffer's tiles (one may) */
+static struct texture *edram_screen_holder;
+
+static BOOL edram_take(DWORD tiles, DWORD *base)
+{
+	int index, best = -1;
+
+	for (index = 0; index < edram_free_count; index++)
+	{
+		if (edram_free[index].tiles >= tiles && (best < 0 || edram_free[index].tiles < edram_free[best].tiles))
+			best = index;
+	}
+	if (best >= 0)
+	{
+		*base = edram_free[best].base;
+		edram_free[best].base += tiles;
+		edram_free[best].tiles -= tiles;
+		if (!edram_free[best].tiles)
+			edram_free[best] = edram_free[--edram_free_count];
+		return TRUE;
+	}
+	if (gl.edram_next + tiles > EDRAM_TILES)
+		return FALSE;
+	*base = gl.edram_next;
+	gl.edram_next += tiles;
+	return TRUE;
+}
+
+static void edram_give_back(DWORD base, DWORD tiles)
+{
+	int index;
+	BOOL merged = TRUE;
+
+	if (!tiles)
+		return;
+	/* (joined with the free ranges beside it) */
+	while (merged)
+	{
+		merged = FALSE;
+		for (index = 0; index < edram_free_count; index++)
+		{
+			if (edram_free[index].base + edram_free[index].tiles == base)
+				base = edram_free[index].base;
+			else if (base + tiles != edram_free[index].base)
+				continue;
+			tiles += edram_free[index].tiles;
+			edram_free[index] = edram_free[--edram_free_count];
+			merged = TRUE;
+			break;
+		}
+	}
+	if (base + tiles == gl.edram_next)
+		gl.edram_next = base;
+	else if (edram_free_count < EDRAM_FREE_RANGES)
+	{
+		edram_free[edram_free_count].base = base;
+		edram_free[edram_free_count].tiles = tiles;
+		edram_free_count++;
+	}
+	else
+		x360_log("gl: more than %d free EDRAM ranges: %lu tiles from %lu are not reused", EDRAM_FREE_RANGES,
+			(unsigned long)tiles, (unsigned long)base);
+}
+
+/* a target going (texture_release): its own tiles handed back. A target
+that shares them (edram_share, the same first tile) keeps the largest
+share's, which become its own. */
+static void edram_release(struct texture *texture)
+{
+	edram_forget(texture);
+	if (edram_screen_holder == texture)
+		edram_screen_holder = NULL;
+	if (texture->surface && texture->edram_own)
+	{
+		struct texture *heir = NULL;
+		int index;
+
+		for (index = 0; index < EDRAM_TARGETS; index++)
+		{
+			struct texture *other = edram_targets[index];
+
+			if (other && !other->edram_own && edram_overlap(texture, other) &&
+				(!heir || other->edram_tiles > heir->edram_tiles))
+				heir = other;
+		}
+		if (heir)
+		{
+			heir->edram_own = TRUE;
+			if (heir->edram_base + heir->edram_tiles < texture->edram_base + texture->edram_tiles)
+				edram_give_back(heir->edram_base + heir->edram_tiles,
+					texture->edram_base + texture->edram_tiles - (heir->edram_base + heir->edram_tiles));
+		}
+		else
+			edram_give_back(texture->edram_base, texture->edram_tiles);
+	}
+	texture->edram_own = FALSE;
+	texture->edram_base = texture->edram_tiles = 0;
+}
+
 /* a color target about to be drawn into: the targets sharing its tiles
 resolved into their textures, and its own pixels put back in EDRAM from its
 texture when another target drew there since. Leaves its surface bound, or
@@ -1868,29 +1984,38 @@ static BOOL texture_surface(struct texture *texture)
 		return TRUE;
 	format = texture->depth_format ? D3DFMT_D24S8 : D3DFMT_A8R8G8B8;
 	tiles = XGSurfaceSize(texture->width, texture->height, format, D3DMULTISAMPLE_NONE);
-	static BOOL screen_shared;
-	DWORD base = gl.edram_next;
+	DWORD base = 0;
 	DWORD screen_tiles = XGSurfaceSize(1280, 720, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE);
 	struct texture *shared = NULL;
+	BOOL own = edram_take(tiles, &base), screen = FALSE;
 
-	if (gl.edram_next + tiles > EDRAM_TILES && !texture->depth_format && (shared = edram_share(tiles)) != NULL)
+	if (!own && !texture->depth_format && (shared = edram_share(tiles)) != NULL)
 	{
 		x360_log("gl: EDRAM is full (%lux%lu wants %lu tiles from %lu): this target shares the %lux%lu target's",
 			texture->width, texture->height, (unsigned long)tiles, (unsigned long)gl.edram_next, shared->width,
 			shared->height);
 		base = shared->edram_base;
 	}
-	else if (gl.edram_next + tiles > EDRAM_TILES)
+	else if (!own)
 	{
 		/* (the screen's back buffer is only drawn when a frame is presented,
 		after the game's targets are resolved and the next frame clears
 		them: a target past the end shares the back buffer's tiles, never
 		another target's) */
+		if (edram_screen_holder || tiles > screen_tiles)
+		{
+			/* (said once a target: it is asked again at each bind, and gets
+			tiles when some are handed back) */
+			if (!texture->edram_refused)
+				x360_log("gl: EDRAM is full (%lux%lu wants %lu tiles from %lu): this target gets none, and its "
+					"draws are left out", texture->width, texture->height, (unsigned long)tiles,
+					(unsigned long)gl.edram_next);
+			texture->edram_refused = TRUE;
+			return FALSE;
+		}
 		x360_log("gl: EDRAM is full (%lux%lu wants %lu tiles from %lu): this target shares the screen's",
 			texture->width, texture->height, (unsigned long)tiles, (unsigned long)gl.edram_next);
-		if (screen_shared || tiles > screen_tiles)
-			return FALSE;
-		screen_shared = TRUE;
+		screen = TRUE;
 		base = 0;
 	}
 	memset(&parameters, 0, sizeof(parameters));
@@ -1907,14 +2032,18 @@ static BOOL texture_surface(struct texture *texture)
 		x360_log("gl: cannot make a %lux%lu target in EDRAM (0x%08lx)", texture->width, texture->height,
 			(unsigned long)result);
 		texture->surface = NULL;
+		if (own)
+			edram_give_back(base, tiles);
 		return FALSE;
 	}
-	if (base == gl.edram_next)
-		gl.edram_next += tiles;
+	if (screen)
+		edram_screen_holder = texture;
+	texture->edram_base = base;
+	texture->edram_tiles = tiles;
+	texture->edram_own = own;
+	texture->edram_refused = FALSE;
 	if (!texture->depth_format)
 	{
-		texture->edram_base = base;
-		texture->edram_tiles = tiles;
 		/* (a shared target's tiles hold the other's pixels) */
 		texture->edram_lost = shared != NULL;
 		texture->resolved_once = FALSE;
@@ -1972,7 +2101,10 @@ static struct
 	BOOL in_place;
 } again;
 
-static void bind_targets(void)
+/* FALSE when the draw framebuffer's color target has no EDRAM (texture_surface
+refused it): what is drawn or cleared there is left out, where it used to land
+in the target bound last */
+static BOOL bind_targets(void)
 {
 	struct framebuffer *framebuffer = object_get(gl.draw_framebuffer, _object_framebuffer);
 	struct texture *color = framebuffer ? object_get(framebuffer->color, _object_texture) : NULL;
@@ -1995,10 +2127,12 @@ static void bind_targets(void)
 			gl.bound_screen = TRUE;
 			gl.bound_color = gl.bound_depth = NULL;
 		}
-		return;
+		return TRUE;
 	}
 	if (color && texture_surface(color))
 		color_surface = color->surface;
+	else if (color)
+		return FALSE;
 	if (depth && texture_surface(depth))
 		depth_surface = depth->surface;
 	if (color_surface)
@@ -2015,6 +2149,7 @@ static void bind_targets(void)
 		gl.bound_depth = depth_surface;
 		gl.bound_screen = FALSE;
 	}
+	return TRUE;
 }
 
 /* EDRAM's pixels of a color target into its texture, when it has newer */
@@ -2918,7 +3053,8 @@ static BOOL prepare_draw(struct program **program_out, struct shader **vertex_ou
 		if (texture)
 			texture_resolve(texture);
 	}
-	bind_targets();
+	if (!bind_targets())
+		return FALSE;
 	for (index = 0; index < program->uniform_count; index++)
 	{
 		struct uniform *uniform = &program->uniforms[index];
@@ -4386,9 +4522,8 @@ static void APIENTRY x360_glClear(GLbitfield mask)
 	D3DRECT rectangle;
 
 	again.valid = FALSE;
-	if (!gl_ready())
+	if (!gl_ready() || !bind_targets())
 		return;
-	bind_targets();
 	/* D3D's clear has no color mask. A clear of the screen's alpha alone is
 	none: d3d8_gl.c's frame end makes the window opaque that way after the
 	picture is drawn there, and cleared as a whole color it wiped the
