@@ -29,6 +29,10 @@
 #             build's switches, a shaders folder); may be given more than
 #             once. Pictures the game writes there
 #             (*.raw) are kept with the phase's logs
+# --init-line a line for init.txt before the map's map_name (a script
+#             command: "set player_spawn_count 4" for split screen, or
+#             "later debug_camera_load" in a developer-tools build); may
+#             be given more than once
 # --shots-every a screenshot of the display every N seconds while a phase
 #             runs, and one more at its end, in the phase's shots folder
 #             (default 15; 0 for none). Needs ImageMagick's import
@@ -65,6 +69,7 @@ timeout=1800
 display=${DISPLAY:-}
 shots_every=15
 puts=()
+init_lines=
 xenia_args=()
 
 while [ $# -gt 0 ]; do
@@ -74,6 +79,7 @@ while [ $# -gt 0 ]; do
 		--out) out=$2; shift 2 ;;
 		--maps-root) maps_root=$2; shift 2 ;;
 		--map) map=$2; shift 2 ;;
+		--init-line) init_lines+="$2"$'\r\n'; shift 2 ;;
 		--seconds) seconds=$2; shift 2 ;;
 		--menu-seconds) menu_seconds=$2; shift 2 ;;
 		--timeout) timeout=$2; shift 2 ;;
@@ -403,7 +409,7 @@ phase menu "" "" "starting main menu music" "$menu_seconds" || status=1
 head -1 "$out/menu/result.txt" >> "$out/summary.txt"
 # (the map: the game's init.txt; it is in once its scripts are read, which
 # follows its tags and its structure bsp)
-phase map "map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" "$seconds" || status=1
+phase map "${init_lines}map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" "$seconds" || status=1
 head -1 "$out/map/result.txt" >> "$out/summary.txt"
 rm -rf "$data" "$game" "$out/shim"
 if [ "$status" = 0 ]; then
