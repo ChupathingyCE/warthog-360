@@ -124,7 +124,7 @@ These are the 360's own settings. The renderer test switches are in
 | Setting | What it does |
 | --- | --- |
 | `display.renderer` | `"gl"` (the default) draws through the OpenGL layer. `"native"` is the console's own renderer, a test. If the native one can't start, the game uses `"gl"`. |
-| `display.gamma` | The picture's gamma, with the default renderer. `1.0` (the default) leaves it as it is. Change it to match an original Xbox on the same TV. |
+| `display.gamma` | The picture's gamma, with either renderer. `1.0` (the default) leaves it as it is. Higher lifts the dark areas. Change it to match an original Xbox on the same TV. |
 | `console.perf_log` | `true` writes a line to `debug.txt` once a second with the frame time and each part of the frame. For finding what makes a scene slow. |
 
 The file also has the PC builds' settings. Game ones work as on a PC: field

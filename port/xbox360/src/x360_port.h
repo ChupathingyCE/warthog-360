@@ -132,6 +132,13 @@ const void *x360_video_shader_code(void *shader);
 void x360_video_shader_free(void *shader);
 /* the device, the compiler, a triangle and a present, logged */
 void x360_video_probe(void);
+/* The frame copied to the bound screen with display.gamma, the last pass
+before the present: picture is the renderer's D3DTexture, uv its corners
+(u0 v0 u1 v1), rectangle the screen's (x0 y0 x1 y1, pixels of 1280x720).
+It sets every state it draws with and no shader constant; the caller
+forgets what it knew of the device's state after. FALSE if it drew
+nothing. */
+BOOL x360_video_final_pass(void *picture, const float uv[4], const float rectangle[4], BOOL linear);
 
 /* ---------- OpenGL on the console (x360_gl.c) */
 
