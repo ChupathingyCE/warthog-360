@@ -120,6 +120,7 @@ struct texture;
 static void texture_count_phys(struct texture *texture, unsigned long before);
 static void texture_resolve(struct texture *texture);
 static void texture_memory_uncount(struct texture *texture);
+static void shadow_texture_forget(const void *texture);
 static void blit_quad(struct texture *source, float u0, float v0, float u1, float v1, float x0, float y0, float x1,
 	float y1, unsigned long width, unsigned long height, BOOL linear, BOOL to_screen);
 
@@ -135,6 +136,8 @@ static void texture_count_phys(struct texture *texture, unsigned long before)
 static void texture_resolve(struct texture *texture) { (void)texture; }
 
 static void texture_memory_uncount(struct texture *texture) { (void)texture; }
+
+static void shadow_texture_forget(const void *texture) { (void)texture; }
 
 static void blit_quad(struct texture *source, float u0, float v0, float u1, float v1, float x0, float y0, float x1,
 	float y1, unsigned long width, unsigned long height, BOOL linear, BOOL to_screen)
