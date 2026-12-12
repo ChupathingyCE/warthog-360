@@ -19,7 +19,15 @@ Before warthog-360#48, at 1280x720 the screen effect target and the scope's
 zoom targets got no surface and drew into the 3D view (camouflage upside
 down, stripes in the scope: warthog-360#47).
 
-    edram_test <case>      1280x720 | 1280x720-sharp-mirrors | 1920x1080
+The settings case then frees the shadow maps and makes them again at
+another size, as display.shadow_resolution's changes in Video Setup do, and
+the 3D view as a change of the screen's scale does, several times over: each
+target must still get EDRAM. Before warthog-360#70's fix the freed tiles were
+never reused: after a change or two the shadow maps shared the 3D view's
+tiles, and each shadow resolved the whole view and put it back. The case
+checks that no tile is lost to a target that is gone.
+
+    edram_test <case>      1280x720 | 1280x720-sharp-mirrors | 1280x720-settings | 1920x1080
 */
 
 #include <stdarg.h>
@@ -244,6 +252,41 @@ static void game_targets(unsigned long width, unsigned long height, BOOL sharp_m
 		add("scope zoom", width / divisor, height / divisor, FALSE, -1);
 }
 
+/* a target freed (texture_release's part of it) and made again at a size */
+static void remake(int index, unsigned long width, unsigned long height)
+{
+	struct texture *texture = &targets[index].texture;
+
+	edram_release(texture);
+	if (texture->surface)
+		IDirect3DResource9_Release((D3DResource *)texture->surface);
+	if (texture->d3d)
+		IDirect3DResource9_Release((D3DResource *)texture->d3d);
+	memset(texture, 0, sizeof(*texture));
+	texture->width = targets[index].width = width;
+	texture->height = targets[index].height = height;
+	texture->depth_format = targets[index].depth;
+}
+
+/* every tile past the back buffer's is a live target's own, free, or past
+gl.edram_next: none lost to a target that is gone */
+static void edram_accounted(void)
+{
+	unsigned long owned = 0, spare = EDRAM_TILES - gl.edram_next;
+	int index;
+
+	for (index = 0; index < target_count; index++)
+	{
+		if (targets[index].texture.surface && targets[index].texture.edram_own)
+			owned += targets[index].texture.edram_tiles;
+	}
+	for (index = 0; index < edram_free_count; index++)
+		spare += edram_free[index].tiles;
+	if (owned + spare != EDRAM_TILES - XGSurfaceSize(1280, 720, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE))
+		fail("%lu tiles are the targets' own and %lu spare: %lu are lost", owned, spare,
+			EDRAM_TILES - XGSurfaceSize(1280, 720, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE) - owned - spare);
+}
+
 static void check_targets(void)
 {
 	int i, j;
@@ -290,17 +333,19 @@ int main(int argc, char **argv)
 {
 	const char *name = argc > 1 ? argv[1] : "";
 	unsigned long width, height;
-	BOOL sharp_mirrors = FALSE;
+	BOOL sharp_mirrors = FALSE, settings = FALSE;
 
 	if (!strcmp(name, "1280x720"))
 		width = 1280, height = 720;
+	else if (!strcmp(name, "1280x720-settings"))
+		width = 1280, height = 720, settings = TRUE;
 	else if (!strcmp(name, "1280x720-sharp-mirrors"))
 		width = 1280, height = 720, sharp_mirrors = TRUE;
 	else if (!strcmp(name, "1920x1080"))
 		width = 1920, height = 1080;
 	else
 	{
-		fprintf(stderr, "usage: edram_test 1280x720 | 1280x720-sharp-mirrors | 1920x1080\n");
+		fprintf(stderr, "usage: edram_test 1280x720 | 1280x720-sharp-mirrors | 1280x720-settings | 1920x1080\n");
 		return 2;
 	}
 	/* (as gl_initialize: the screen's back buffer, 1280x720, first) */
@@ -308,6 +353,36 @@ int main(int argc, char **argv)
 	printf("edram_test %s: back buffer tiles 0-%lu of %d\n", name, gl.edram_next - 1, EDRAM_TILES);
 	game_targets(width, height, sharp_mirrors);
 	check_targets();
+	if (settings)
+	{
+		/* (Video Setup: the shadow maps at 256, 512, 128, 512, 1024 drawn
+		at 512, 256, then the screen's scale changed twice) */
+		static const unsigned long sizes[] = { 256, 512, 128, 512, 512, 256 };
+		int change, index;
+
+		for (change = 0; change < (int)(sizeof(sizes) / sizeof(sizes[0])); change++)
+		{
+			printf("edram_test %s: shadow maps at %lu\n", name, sizes[change]);
+			for (index = 0; index < target_count; index++)
+			{
+				if (!strncmp(targets[index].name, "shadow", 6))
+					remake(index, sizes[change], sizes[change]);
+			}
+			check_targets();
+			edram_accounted();
+		}
+		for (change = 0; change < 2; change++)
+		{
+			printf("edram_test %s: the 3D view made again\n", name);
+			for (index = 0; index < target_count; index++)
+			{
+				if (!strncmp(targets[index].name, "3D view", 7))
+					remake(index, width, height);
+			}
+			check_targets();
+			edram_accounted();
+		}
+	}
 	if (failures)
 	{
 		printf("edram_test %s: %d failures\n", name, failures);

@@ -107,8 +107,10 @@ static void test_input_bot(long seed, struct x360_pad *pad)
 	pad->analog[XBOX_A] = jump < 150 ? 255 : 0;
 }
 
+#ifdef HALO_CONSOLE_DEBUG_TOOLS
 static WORD last_buttons[XUSER_MAX_COUNT];
 static int button_logs;
+#endif
 
 int x360_pad_read(int port, struct x360_pad *pad)
 {
@@ -141,7 +143,9 @@ int x360_pad_read(int port, struct x360_pad *pad)
 		x360_log("controller %d: connected", port + 1);
 	}
 	buttons = state.Gamepad.wButtons;
-	/* (the first presses, in the log) */
+#ifdef HALO_CONSOLE_DEBUG_TOOLS
+	/* (developer tools: the first presses, in the log; a normal build keeps
+	port.txt free of them) */
 	if (buttons != last_buttons[port] && button_logs < 200)
 	{
 		button_logs++;
@@ -149,6 +153,7 @@ int x360_pad_read(int port, struct x360_pad *pad)
 			state.Gamepad.bLeftTrigger, state.Gamepad.bRightTrigger, state.Gamepad.sThumbLX, state.Gamepad.sThumbLY);
 	}
 	last_buttons[port] = buttons;
+#endif
 	/* D-pad, Start, Back, the sticks' clicks: the same bits */
 	pad->buttons = buttons & 0x00ff;
 	pad->analog[XBOX_A] = (buttons & XINPUT_GAMEPAD_A) ? 255 : 0;

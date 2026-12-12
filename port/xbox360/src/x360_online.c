@@ -396,7 +396,9 @@ static void self_test(void)
 
 	x360_log("net test: start");
 	failed = network_wire_self_test(report, (long)sizeof(report));
-	x360_log("net test: byte order %s: %s", failed ? "FAILED" : "ok", report);
+	/* (a build without the developer tools has no samples: its report says
+	"not checked", which is no pass) */
+	x360_log("net test: byte order%s: %s", failed ? " FAILED" : "", report);
 	if (!x360_network_start())
 	{
 		x360_log("net test: the network did not start; no DNS, UDP or HTTP test");

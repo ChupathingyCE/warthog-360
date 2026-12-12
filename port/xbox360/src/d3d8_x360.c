@@ -173,10 +173,6 @@ static struct
 	at the draw, so one set serves */
 	D3DVertexBuffer streams[CONSOLE_VERTEX_STREAMS + 1];
 	D3DIndexBuffer indices;
-	/* the present's quad */
-	D3DVertexShader *blit_vertex;
-	D3DPixelShader *blit_pixel;
-	D3DVertexDeclaration *blit_declaration;
 	/* a clear of some color channels: a quad of the clear color, each
 	vertex carrying it */
 	D3DVertexShader *fill_vertex;
@@ -318,13 +314,6 @@ void console_memory_written(const void *data, unsigned long size)
 
 /* ---------- start-up */
 
-static const char blit_vertex_source[] =
-	"struct output { float4 position : POSITION; float2 uv : TEXCOORD0; };\n"
-	"output main(float4 position : POSITION, float2 uv : TEXCOORD0)\n"
-	"{ output result; result.position = position; result.uv = uv; return result; }\n";
-static const char blit_pixel_source[] =
-	"sampler2D source : register(s0);\n"
-	"float4 main(float2 uv : TEXCOORD0) : COLOR { return float4(tex2D(source, uv).rgb, 1.0); }\n";
 static const char fill_vertex_source[] =
 	"struct output { float4 position : POSITION; float4 color : TEXCOORD0; };\n"
 	"output main(float4 position : POSITION, float4 color : TEXCOORD0)\n"
@@ -351,28 +340,6 @@ int console_renderer_initialize(void)
 	}
 	/* (after the screen's back buffer: 1280x720, 32 bits, no depth) */
 	x.edram_next = XGSurfaceSize(1280, 720, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE);
-	code = x360_video_compile(blit_vertex_source, "vs_3_0", NULL);
-	if (code)
-	{
-		x.blit_vertex = D3DDevice_CreateVertexShader(x360_video_shader_code(code));
-		x360_video_shader_free(code);
-	}
-	code = x360_video_compile(blit_pixel_source, "ps_3_0", NULL);
-	if (code)
-	{
-		x.blit_pixel = D3DDevice_CreatePixelShader(x360_video_shader_code(code));
-		x360_video_shader_free(code);
-	}
-	{
-		static const D3DVERTEXELEMENT9 elements[] =
-		{
-			{ 0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
-			{ 0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
-			D3DDECL_END()
-		};
-
-		x.blit_declaration = D3DDevice_CreateVertexDeclaration(elements);
-	}
 	code = x360_video_compile(fill_vertex_source, "vs_3_0", NULL);
 	if (code)
 	{
@@ -398,11 +365,6 @@ int console_renderer_initialize(void)
 	/* (without them a clear of some channels clears all four, as before) */
 	if (!x.fill_vertex || !x.fill_pixel || !x.fill_declaration)
 		x360_log("native: cannot make the masked clear's shaders: such clears clear every channel");
-	if (!x.blit_vertex || !x.blit_pixel || !x.blit_declaration)
-	{
-		x360_log("native: cannot make the present's shaders");
-		return 0;
-	}
 	x.ready = TRUE;
 	x.targets_dirty = TRUE;
 	x360_log("native: ready (EDRAM from tile %lu, a ring of %u MB)", (unsigned long)x.edram_next, RING_SIZE >> 20);
@@ -1707,7 +1669,6 @@ void console_present(struct console_target *picture)
 {
 	unsigned long long ticks = x360_ticks();
 	D3DSurface *back_buffer = NULL;
-	float *quad;
 
 	if (!x.ready)
 		return;
@@ -1722,43 +1683,14 @@ void console_present(struct console_target *picture)
 		IDirect3DResource9_Release((D3DResource *)back_buffer);
 	x.screen_bound = TRUE;
 	x.targets_dirty = TRUE;
-	quad = console_frame_copy(NULL, 4 * 6 * sizeof(float));
-	if (picture && picture->texture.d3d && quad)
+	if (picture && picture->texture.d3d)
 	{
-		static const float corners[4][6] =
-		{
-			{ -1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f },
-			{ 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f },
-			{ 1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f },
-			{ -1.0f, -1.0f, 0.0f, 1.0f, 0.0f, 1.0f },
-		};
-		D3DVIEWPORT9 viewport = { 0, 0, 1280, 720, 0.0f, 1.0f };
+		/* the final pass, with display.gamma (x360_video.c): it sets every
+		state it draws with, forgotten below */
+		static const float uv[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+		static const float rectangle[4] = { 0.0f, 0.0f, 1280.0f, 720.0f };
 
-		copy_words((unsigned long *)quad, corners, sizeof(corners));
-		IDirect3DDevice9_SetViewport(x.device, &viewport);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_SCISSORTESTENABLE, FALSE);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_ALPHABLENDENABLE, FALSE);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_ZENABLE, FALSE);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_STENCILENABLE, FALSE);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_CULLMODE, D3DCULL_NONE);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_COLORWRITEENABLE, 0xf);
-		IDirect3DDevice9_SetRenderState(x.device, D3DRS_FILLMODE, D3DFILL_SOLID);
-		IDirect3DDevice9_SetVertexDeclaration(x.device, x.blit_declaration);
-		IDirect3DDevice9_SetVertexShader(x.device, x.blit_vertex);
-		IDirect3DDevice9_SetPixelShader(x.device, x.blit_pixel);
-		IDirect3DDevice9_SetTexture(x.device, 0, picture->texture.d3d);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_MAXMIPLEVEL, 0);
-		IDirect3DDevice9_SetSamplerState(x.device, 0, D3DSAMP_MINMIPLEVEL, 0);
-		/* (floats written by this processor: its byte order, the default) */
-		XGSetVertexBufferHeader(sizeof(corners), 0, 0, 0, &x.streams[0]);
-		XGOffsetResourceAddress((D3DResource *)&x.streams[0], quad);
-		IDirect3DDevice9_SetStreamSource(x.device, 0, &x.streams[0], 0, 6 * sizeof(float));
-		IDirect3DDevice9_DrawVertices(x.device, D3DPT_QUADLIST, 0, 4);
+		x360_video_final_pass(picture->texture.d3d, uv, rectangle, TRUE);
 	}
 	D3DDevice_Present(x.device);
 	/* (what the present's quad set is the device's: everything is set
