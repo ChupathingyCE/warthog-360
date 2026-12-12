@@ -7,7 +7,8 @@
 # keeps what the console compiled: the GL layer's compiled shaders
 # (game:\shaders, one file each, x360_shader_cache.c) and the game's own
 # list of the shaders it drew with (shader_cache.bin, which the game makes
-# at start-up). The build ships them as the shader pack
+# at start-up), and writes the pack's GLSL index for them (glsl_index.txt,
+# port/xbox360/tests/shader_cache_test --index). The build ships them as the shader pack
 # (tools/xbox360_shader_pack.py, shader_pack.bin) and the list: the console
 # reads the pack once as it starts and makes every listed shader before the
 # first frame, instead of a compile in the middle of a draw (about 230 ms
@@ -280,6 +281,10 @@ for file in "$out"/*.vsh "$out"/*.psh; do
 	fi
 done
 echo "left out $left_out files no shader in the list names (XDK $xdk)" | tee -a "$coverage"
+# the GLSL index the pack carries: which compiled shader each text in the
+# list translates to, for this translator and XDK, so the console finds its
+# shaders at start-up without translating them
+build/xbox360-tests/shader_cache_test --index "$out" > "$out/glsl_index.txt"
 python3 tools/xbox360_shader_pack.py pack "$out" build/xbox360-tests/shader_pack.bin | tee -a "$coverage"
 build/xbox360-tests/shader_cache_test "$out" build/xbox360-tests/shader_pack.bin 2>&1 | tail -3 | tee -a "$coverage"
 echo "shader cache in $out: $(ls "$out" | grep -c '\.vsh$') vertex and $(ls "$out" | grep -c '\.psh$') pixel" \
