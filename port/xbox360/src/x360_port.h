@@ -28,12 +28,17 @@ intrinsic of Microsoft's compiler alone) */
 void console_debug_print(const char *text);
 void x360_log(const char *format, ...);
 
-/* ---------- compiled shaders on the drive (x360_shader_cache.c) */
+/* ---------- compiled shaders: the pack and the drive (x360_shader_cache.c) */
 
+/* the shader pack (game:\shader_pack.bin) read whole, once, as the renderer
+starts; later calls do nothing */
+void x360_shader_cache_open(void);
 /* the cache's name for a shader: its HLSL text and its profile */
 unsigned long long x360_shader_cache_key(const char *text, int vertex);
-/* the compiled shader kept under `key` (malloc'd, `size` bytes), or NULL */
-void *x360_shader_cache_load(unsigned long long key, int vertex, unsigned long *size);
+/* the compiled shader kept under `key` (malloc'd, `size` bytes), or NULL:
+from the pack, else from game:\shaders (one compiled on this console
+before); *from_pack (may be NULL) says which */
+void *x360_shader_cache_load(unsigned long long key, int vertex, unsigned long *size, int *from_pack);
 /* 1 if the compiled shader was written whole */
 int x360_shader_cache_store(unsigned long long key, int vertex, const void *code, unsigned long size);
 

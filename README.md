@@ -55,8 +55,9 @@ This repository holds the Xbox 360 port. The game itself is the
 4. Add the folder to Aurora's content paths, or start `default.xex` from
    your launcher's file browser.
 
-To update, copy the new `default.xex`, `shader_cache.bin` and `shaders`
-folder over the old ones. Keep `config.toml`, the `maps` folder and your
+To update, copy the new `default.xex`, `shader_cache.bin` and
+`shader_pack.bin` over the old ones. An old `shaders` folder can be
+deleted. Keep `config.toml`, the `maps` folder and your
 Delta link files (`delta_device.key`, `delta_link.txt`).
 
 ## What works
@@ -138,8 +139,10 @@ at 1280x720. The original Xbox's `[console]` settings, such as
 - `config.toml`: the settings, written at the first start.
 - `debug.txt` and `logs\debug.txt`: the game's log. `port.txt`: the
   console layer's log (also on the debug channel).
-- `shader_cache.bin` and `shaders`: compiled shaders. They come with the
-  build, so the game doesn't stop to compile them in play.
+- `shader_pack.bin` and `shader_cache.bin`: compiled shaders and the list
+  of them. They come with the build, so the game doesn't stop to compile
+  them in play. A `shaders` folder holds any the game had to compile
+  itself.
 - `delta_device.key` and `delta_link.txt`: your Delta link. Keep
   `delta_device.key` to yourself, and keep both when you update.
 

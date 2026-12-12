@@ -341,6 +341,8 @@ int console_renderer_initialize(void)
 	x.device = x360_video_device();
 	if (!x.device)
 		return 0;
+	/* (the shaders that ship with the build, read before any is asked for) */
+	x360_shader_cache_open();
 	x.ring = x360_phys_alloc(X360_PHYS_OTHER, RING_SIZE, PAGE_READWRITE | PAGE_WRITECOMBINE);
 	if (!x.ring)
 	{
@@ -797,7 +799,7 @@ struct console_shader *console_shader_create(int vertex, const char *glsl)
 		return NULL;
 	/* (compiled on an earlier run: x360_shader_cache.c) */
 	key = x360_shader_cache_key(hlsl, vertex);
-	cached = x360_shader_cache_load(key, vertex, &size);
+	cached = x360_shader_cache_load(key, vertex, &size, NULL);
 	if (cached && SUCCEEDED(D3DXCreateBuffer((DWORD)size, &code)) && code)
 	{
 		memcpy(code->lpVtbl->GetBufferPointer(code), cached, size);
@@ -871,7 +873,7 @@ struct console_shader *console_shader_create(int vertex, const char *glsl)
 		shader->pixel_shader = D3DDevice_CreatePixelShader(code->lpVtbl->GetBufferPointer(code));
 	}
 	if ((x.shaders_compiled + x.shaders_read) % 50 == 1)
-		x360_log("native: shaders so far: %lu compiled, %lu read from game:\\shaders, %lu failed", x.shaders_compiled,
+		x360_log("native: shaders so far: %lu compiled, %lu read from the shader pack or game:\\shaders, %lu failed", x.shaders_compiled,
 			x.shaders_read, x.shader_failures);
 	DEVICE_TIME_END();
 	if (!shader->vertex_shader && !shader->pixel_shader)
