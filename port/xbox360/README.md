@@ -87,6 +87,16 @@ A normal build has none of the following. Configured with `--console-debug-tools
 - The probe triangle at start-up, the main loop's pulse and the frame profiler in the log.
 - The allocation counting (every `malloc` and `free` counted by call site, and the GPU layer's physical memory by kind), with a report at the first refusal. A normal build uses the C runtime's allocator directly, with no cost per call.
 
+Settings for testing the renderers, in `game:\config.toml`:
+
+| Setting | What it does |
+| --- | --- |
+| `console.native_tiled_textures` | A test for the native renderer: `true` keeps textures in the GPU's tiled layout. Off by default. |
+| `console.native_in_place` | The native renderer reads the map's vertices where they are. `false` copies them each frame instead, to compare when models look broken. On by default. |
+| `console.visibility_test_runs` | Draws the lens flares' visibility tests as one run. The picture is the same. `false` draws each one in full, to compare. On by default. |
+| `console.widget_pool_log` | `true` logs each new high in the menus' widget memory. For development. |
+| `console.picture_frame` | For comparing the renderers: saves the picture of this frame number beside the game. `0` (the default) saves none. |
+
 ## Tag swap tables
 
 The tables that byte-swap the tags (the game's `port/console/game/tag_byte_swap_tables.c`) are generated from the game's structures as this build compiles them. After a change to a tag structure, regenerate them from a configured build and send the result to the game:
