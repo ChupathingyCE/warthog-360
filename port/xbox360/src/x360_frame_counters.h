@@ -32,6 +32,12 @@ struct x360_frame_counters
 	/* bytes copied for the GPU: vertices and indices into a ring, texels
 	into textures */
 	unsigned long ring_bytes, index_bytes, texture_bytes;
+	/* indexed draws whose indices another draw in the frame had copied
+already (a split screen's views draw the same geometry), and their bytes */
+	unsigned long index_reuses, index_reused_bytes;
+	/* draws whose constant attributes (one value for every vertex) another
+draw in the frame had copied out already, and their bytes */
+	unsigned long constant_reuses, constant_reused_bytes;
 	/* shaders compiled or read from the drive in the period */
 	unsigned long shaders_made;
 	/* the game's locks that asked whether the GPU still reads the memory

@@ -499,6 +499,9 @@ struct buffer
 	unsigned char *data;
 	unsigned long size;
 	BOOL alias;
+	/* counts the changes to its bytes (glBufferData, glBufferSubData, a
+	map, an alias): indices copied once a frame are reused while it holds */
+	unsigned long generation;
 };
 
 struct framebuffer
@@ -900,6 +903,10 @@ static void gpu_idle_wait(void)
 
 /* ---------- rings: draw data the GPU reads, two frames' worth */
 
+/* (the frame's copies of indices that may be reused, by number: a new one
+at each present and whenever a ring wraps, which forgets them all) */
+static unsigned long index_reuse_epoch = 1;
+
 static void *ring_reserve(unsigned char *ring, unsigned long ring_size, unsigned long *offset, unsigned long size)
 {
 	unsigned long half = ring_size / 2;
@@ -921,6 +928,8 @@ static void *ring_reserve(unsigned char *ring, unsigned long ring_size, unsigned
 		}
 		gpu_idle_wait();
 		aligned = start;
+		/* (what this frame copied before is written over now) */
+		index_reuse_epoch++;
 		if (size > half)
 			return NULL;
 	}
@@ -3194,6 +3203,35 @@ static D3DVertexShader *vertex_shader_bound(struct shader *shader, D3DVertexDecl
 		x360_log("gl: %lu vertex shader bindings (%d streams in the latest)", made, stream_count);
 	return entry->bound;
 }
+/* A draw's constant attributes (a value every vertex reads: a decal's
+tint, a model's color) are copied out once a vertex, as the GPU has no
+stream that every vertex reads. The same values for as many vertices or
+fewer are the same bytes, so the frame's copies are kept by their values
+(forgotten with the indices', index_reuse_epoch): a split screen's views
+draw the same models with the same values, and the copy made for the
+first view serves the others. */
+#define CONSTANT_REUSE_SLOTS 256
+
+static struct constant_reuse
+{
+	unsigned long epoch;
+	int count;
+	float values[ATTRIBUTES * 4];
+	unsigned long vertices;
+	unsigned char *copy;
+} constant_reuses[CONSTANT_REUSE_SLOTS];
+
+static struct constant_reuse *constant_reuse_slot(const float *values, int count)
+{
+	const unsigned long *words = (const unsigned long *)values;
+	unsigned long hash = 2166136261UL;
+	int index;
+
+	for (index = 0; index < count * 4; index++)
+		hash = (hash ^ words[index]) * 16777619UL;
+	return &constant_reuses[(hash ^ (hash >> 15)) % CONSTANT_REUSE_SLOTS];
+}
+
 /* bring-up (deindex): the draw's indices, its vertices copied out in their order */
 static const unsigned short *deindex_indices;
 static unsigned long deindex_count;
@@ -3454,11 +3492,32 @@ static BOOL setup_vertices(struct shader *vertex, unsigned long vertex_start, un
 			if (vertex_end <= vertex_start)
 				vertex_end = vertex_start + 1;
 			vertices = vertex_end - vertex_start;
-			data = ring_reserve(gl.vertex_ring, RING_VERTEX_SIZE, &gl.vertex_ring_offset, stride * vertices);
-			if (!data)
-				return FALSE;
-			for (vertex_index = 0; vertex_index < vertices; vertex_index++)
-				ring_copy((unsigned char *)data + vertex_index * stride, constants, stride);
+			{
+				struct constant_reuse *reuse = constant_reuse_slot(constants, constant_count);
+
+				if (reuse->epoch == index_reuse_epoch && reuse->count == constant_count &&
+					reuse->vertices >= vertices && !memcmp(reuse->values, constants, stride))
+				{
+					data = (float *)reuse->copy;
+					X360_COUNT(constant_reuses, 1);
+					X360_COUNT(constant_reused_bytes, stride * vertices);
+				}
+				else
+				{
+					data = ring_reserve(gl.vertex_ring, RING_VERTEX_SIZE, &gl.vertex_ring_offset, stride * vertices);
+					if (!data)
+						return FALSE;
+					for (vertex_index = 0; vertex_index < vertices; vertex_index++)
+						ring_copy((unsigned char *)data + vertex_index * stride, constants, stride);
+					/* (a ring that wrapped for this one forgot the others,
+					not this) */
+					reuse->epoch = index_reuse_epoch;
+					reuse->count = constant_count;
+					memcpy(reuse->values, constants, stride);
+					reuse->vertices = vertices;
+					reuse->copy = (unsigned char *)data;
+				}
+			}
 			if ((UINT_PTR)data < vertex_start * stride + 0x100000)
 			{
 				x360_log("gl: a draw's constant attributes cannot start %lu vertices back", vertex_start);
@@ -3598,6 +3657,61 @@ static unsigned char folded_indices[0x40000];
 static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GLenum index_type,
 	const void *indices, long base_vertex);
 
+/* ---------- indices copied once a frame
+
+A draw's indices are copied into the index ring, and read for the lowest
+and highest vertex they name. A split screen draws the level's and the
+models' same index ranges in every view, so each was read and copied once
+a view (on Blood Gulch with 4 players, about 280 KB of indices a frame).
+The first copy in a frame is kept by where it came from: a later draw of
+the same range, from the same buffer with the same bytes (its generation),
+with the same base vertex, points the GPU at the copy the frame already
+has. The copies are forgotten at each present and when the ring wraps
+(index_reuse_epoch). The first and last index are compared too, as a
+check on the generation. */
+#define INDEX_REUSE_SLOTS 4096
+
+static struct index_reuse
+{
+	unsigned long epoch;
+	const struct buffer *buffer;
+	const unsigned char *data;
+	unsigned long generation, offset, count, index_bytes;
+	long base_vertex;
+	unsigned long first_index, last_index;
+	/* what the draw found and made: the indices' range, and their copy */
+	unsigned long lowest, highest;
+	void *copy;
+} index_reuses[INDEX_REUSE_SLOTS];
+
+static unsigned long index_word(const unsigned char *source, unsigned long index, unsigned long index_bytes)
+{
+	return index_bytes == 4 ? ((const unsigned long *)source)[index] : ((const unsigned short *)source)[index];
+}
+
+static struct index_reuse *index_reuse_slot(const struct buffer *buffer, unsigned long offset, unsigned long count,
+	unsigned long index_bytes, long base_vertex)
+{
+	unsigned long hash = (unsigned long)(UINT_PTR)buffer->data;
+
+	hash = hash * 31 + offset;
+	hash = hash * 31 + count;
+	hash = hash * 31 + index_bytes;
+	hash = hash * 31 + (unsigned long)base_vertex;
+	hash ^= hash >> 13;
+	return &index_reuses[(hash * 2654435761UL >> 7) % INDEX_REUSE_SLOTS];
+}
+
+static BOOL index_reuse_matches(const struct index_reuse *reuse, const struct buffer *buffer, unsigned long offset,
+	unsigned long count, unsigned long index_bytes, long base_vertex, const unsigned char *source)
+{
+	return reuse->epoch == index_reuse_epoch && reuse->buffer == buffer && reuse->data == buffer->data &&
+		reuse->generation == buffer->generation && reuse->offset == offset && reuse->count == count &&
+		reuse->index_bytes == index_bytes && reuse->base_vertex == base_vertex && count &&
+		reuse->first_index == index_word(source, 0, index_bytes) &&
+		reuse->last_index == index_word(source, count - 1, index_bytes);
+}
+
 static void draw(GLenum mode, unsigned long first, unsigned long count, GLenum index_type, const void *indices,
 	long base_vertex)
 {
@@ -3653,11 +3767,25 @@ static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GL
 		static D3DIndexBuffer index_headers[2];
 		unsigned long index, highest = 0, lowest = ~0UL;
 		BOOL fold_base;
+		struct index_reuse *reuse = NULL;
+		BOOL reused = FALSE;
+		unsigned long scanned_lowest, scanned_highest;
 
 		if (!buffer || !buffer->data || offset + count * index_bytes > buffer->size)
 			return;
 		source = buffer->data + offset;
-		for (index = 0; index < count; index++)
+		/* (the bring-up switches that change the indices copy them each time) */
+		if (count && !debug.first_indices && !debug.deindex && !debug.index_le)
+		{
+			reuse = index_reuse_slot(buffer, offset, count, index_bytes, base_vertex);
+			reused = index_reuse_matches(reuse, buffer, offset, count, index_bytes, base_vertex, source);
+		}
+		if (reused)
+		{
+			lowest = reuse->lowest;
+			highest = reuse->highest;
+		}
+		for (index = 0; !reused && index < count; index++)
 		{
 			/* (indices are the machine's words: the game's, and a model's
 			made so as it loads, rasterizer_xbox_hardware_geometry.c) */
@@ -3673,6 +3801,8 @@ static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GL
 		}
 		if (lowest > highest)
 			lowest = highest;
+		scanned_lowest = lowest;
+		scanned_highest = highest;
 		if ((debug.skip_based && base_vertex) || (debug.skip_unbased && !base_vertex && mode == GL_TRIANGLES))
 			return;
 		if (debug.first_indices && mode == GL_TRIANGLES && count > debug.first_indices)
@@ -3705,7 +3835,14 @@ static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GL
 		/* (vertices by index: the base is in the streams' addresses) */
 		vertex_end = highest + 1;
 		draw_base_vertex = fold_base ? 0 : base_vertex;
-		copy = ring_reserve(gl.index_ring, RING_INDEX_SIZE, &gl.index_ring_offset, count * index_bytes);
+		if (reused)
+		{
+			copy = reuse->copy;
+			X360_COUNT(index_reuses, 1);
+			X360_COUNT(index_reused_bytes, count * index_bytes);
+		}
+		else
+			copy = ring_reserve(gl.index_ring, RING_INDEX_SIZE, &gl.index_ring_offset, count * index_bytes);
 		stats.index_ms += stats_ms_since(part);
 		STATS_NOW(part);
 		if (!copy || !setup_vertices(vertex, lowest, vertex_end))
@@ -3716,7 +3853,7 @@ static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GL
 		stats.vertices_ms += stats_ms_since(part);
 		STATS_NOW(part);
 		draw_base_vertex = 0;
-		if (fold_base)
+		if (fold_base && !reused)
 		{
 			for (index = 0; index < count; index++)
 			{
@@ -3733,7 +3870,30 @@ static void draw_timed(GLenum mode, unsigned long first, unsigned long count, GL
 			}
 			source = folded_indices;
 		}
-		ring_copy(copy, source, count * index_bytes);
+		if (!reused)
+		{
+			ring_copy(copy, source, count * index_bytes);
+			if (reuse)
+			{
+				/* (kept for the frame's next draw of the same range; the
+				checks are on the buffer's own indices, not the folded ones) */
+				const unsigned char *own = buffer->data + offset;
+
+				reuse->epoch = index_reuse_epoch;
+				reuse->buffer = buffer;
+				reuse->data = buffer->data;
+				reuse->generation = buffer->generation;
+				reuse->offset = offset;
+				reuse->count = count;
+				reuse->index_bytes = index_bytes;
+				reuse->base_vertex = base_vertex;
+				reuse->first_index = index_word(own, 0, index_bytes);
+				reuse->last_index = index_word(own, count - 1, index_bytes);
+				reuse->lowest = scanned_lowest;
+				reuse->highest = scanned_highest;
+				reuse->copy = copy;
+			}
+		}
 		XGSetIndexBufferHeader(count * index_bytes, 0, index_bytes == 4 ? D3DFMT_INDEX32 : debug.index_le ? D3DFMT_LE_INDEX16 : D3DFMT_INDEX16, 0,
 			0, &index_headers[gl.frame_half]);
 		XGOffsetResourceAddress((D3DResource *)&index_headers[gl.frame_half], copy);
@@ -4726,6 +4886,7 @@ static void APIENTRY x360_glBufferData(GLenum target, GLsizeiptr size, const voi
 	buffer->data = storage;
 	buffer->size = (unsigned long)size;
 	buffer->alias = FALSE;
+	buffer->generation++;
 	if (data)
 	{
 		memcpy(buffer->data, data, (size_t)size);
@@ -4742,6 +4903,7 @@ static void APIENTRY x360_glBufferSubData(GLenum target, GLintptr offset, GLsize
 
 	if (!buffer || !buffer->data || (unsigned long)offset + (unsigned long)size > buffer->size)
 		return;
+	buffer->generation++;
 	/* (an alias given its own bytes: they are there already) */
 	if (data != buffer->data + offset)
 		memcpy(buffer->data + offset, data, (size_t)size);
@@ -4762,6 +4924,7 @@ static void *APIENTRY x360_glMapBufferRange(GLenum target, GLintptr offset, GLsi
 	(void)access;
 	if (!buffer || !buffer->data)
 		return NULL;
+	buffer->generation++;
 	mapped.buffer = buffer;
 	mapped.offset = (unsigned long)offset;
 	mapped.length = (unsigned long)length;
@@ -4772,7 +4935,10 @@ static GLboolean APIENTRY x360_glUnmapBuffer(GLenum target)
 {
 	(void)target;
 	if (mapped.buffer && mapped.buffer->data)
+	{
+		mapped.buffer->generation++;
 		storage_flush(mapped.buffer->data + mapped.offset, mapped.length);
+	}
 	mapped.buffer = NULL;
 	return GL_TRUE;
 }
@@ -4790,6 +4956,7 @@ void console_gl_buffer_alias(GLenum target, void *memory, unsigned long size)
 	buffer->data = memory;
 	buffer->size = size;
 	buffer->alias = TRUE;
+	buffer->generation++;
 }
 
 /* ---------- the entry points: vertex attributes */
@@ -5470,6 +5637,7 @@ static void x360_gl_swap_timed(void)
 	}
 	D3DDevice_Present(gl.device);
 	shadow_forget();
+	index_reuse_epoch++;
 	gl.bound_screen = FALSE;
 	gl.bound_color = (D3DSurface *)1;
 	rings_next_frame();
