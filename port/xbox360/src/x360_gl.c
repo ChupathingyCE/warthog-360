@@ -101,9 +101,17 @@ static struct
 	int vertex_constants_known, pixel_constants_known;
 } shadow;
 
+/* (the program whose constants the device holds: programs, below) */
+static struct program *constants_program;
+
+/* Everything known of the device forgotten: the shadow, and which
+program's constants the device holds. Whatever changed the device's
+constants without the shadow (a fill clear's color, the final pass)
+cannot be taken for a program's by the next draw. */
 static void shadow_forget(void)
 {
 	memset(&shadow, 0, sizeof(shadow));
+	constants_program = NULL;
 }
 
 static void shadow_render_state(D3DDevice *device, D3DRENDERSTATETYPE state, DWORD value)
@@ -695,9 +703,6 @@ static struct
 	/* the present blit's shaders */
 	D3DVertexShader *blit_vertex;
 	D3DPixelShader *blit_pixel;
-	/* the present's, with display.gamma (gl.gamma_power = 1 / gamma; 0 until read) */
-	D3DPixelShader *blit_gamma_pixel;
-	float gamma_power;
 	D3DPixelShader *fill_pixel;
 	D3DPixelShader *green_pixel;
 	D3DVertexShader *simple_vertex, *topdown_vertex;
@@ -752,15 +757,6 @@ static const char fill_pixel_source[] =
 static const char blit_pixel_source[] =
 	"sampler2D source : register(s0);\n"
 	"float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(source, uv); }\n";
-/* the present with display.gamma: the picture raised to 1 / gamma (c0.x) */
-static const char blit_gamma_pixel_source[] =
-	"sampler2D source : register(s0);\n"
-	"float4 power : register(c0);\n"
-	"float4 main(float2 uv : TEXCOORD0) : COLOR\n"
-	"{ float4 c = tex2D(source, uv); c.rgb = pow(max(c.rgb, 0.0), power.x); return c; }\n";
-
-/* (the game's settings: port_config.c) */
-double config_real(const char *name);
 
 static BOOL gl_ready(void)
 {
@@ -814,12 +810,6 @@ static BOOL gl_ready(void)
 	if (code)
 	{
 		gl.blit_pixel = D3DDevice_CreatePixelShader(x360_video_shader_code(code));
-		x360_video_shader_free(code);
-	}
-	code = x360_video_compile(blit_gamma_pixel_source, "ps_3_0", NULL);
-	if (code)
-	{
-		gl.blit_gamma_pixel = D3DDevice_CreatePixelShader(x360_video_shader_code(code));
 		x360_video_shader_free(code);
 	}
 	code = x360_video_compile(fill_pixel_source, "ps_3_0", NULL);
@@ -2462,9 +2452,8 @@ static void program_uniforms(struct program *program, struct shader *vertex, str
 #define LOCATION_UNIFORM(location) (((location) >> 10) - 1)
 #define LOCATION_ELEMENT(location) ((location) & 1023)
 
-/* the program whose constants the device holds (prepare_draw); NULL when
-it is none that is known */
-static struct program *constants_program;
+/* (constants_program, the program whose constants the device holds
+(prepare_draw), is NULL when it is none that is known: shadow_forget) */
 
 /* A constant's value in the program's table, and the registers the device
 has still to get. A register set for the first time lies at or past the
@@ -3910,6 +3899,23 @@ static void blit_quad(struct texture *source, float u0, float v0, float u1, floa
 	D3DVIEWPORT9 viewport;
 
 	again.valid = FALSE;
+	if (to_screen && source->d3d)
+	{
+		/* the screen: the final pass, with display.gamma (x360_video.c);
+		it sets the device's state without the shadow */
+		float uv[4], rectangle[4];
+
+		uv[0] = u0; uv[1] = v0; uv[2] = u1; uv[3] = v1;
+		rectangle[0] = x0 * 1280.0f / (float)width;
+		rectangle[1] = y0 * 720.0f / (float)height;
+		rectangle[2] = x1 * 1280.0f / (float)width;
+		rectangle[3] = y1 * 720.0f / (float)height;
+		if (x360_video_final_pass(source->d3d, uv, rectangle, linear))
+		{
+			shadow_forget();
+			return;
+		}
+	}
 	if (!gl.blit_vertex || !gl.blit_pixel || !source->d3d)
 		return;
 	for (corner = 0; corner < 4; corner++)
@@ -3941,16 +3947,7 @@ static void blit_quad(struct texture *source, float u0, float v0, float u1, floa
 	IDirect3DDevice9_SetRenderState(gl.device, D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALL);
 	IDirect3DDevice9_SetVertexDeclaration(gl.device, gl.blit_declaration);
 	IDirect3DDevice9_SetVertexShader(gl.device, gl.blit_vertex);
-	if (to_screen && gl.blit_gamma_pixel && gl.gamma_power > 0.0f && gl.gamma_power != 1.0f)
-	{
-		/* (display.gamma: the picture raised to 1 / gamma on its way out) */
-		float power[4] = { gl.gamma_power, gl.gamma_power, gl.gamma_power, 1.0f };
-
-		IDirect3DDevice9_SetPixelShader(gl.device, gl.blit_gamma_pixel);
-		IDirect3DDevice9_SetPixelShaderConstantF(gl.device, 0, power, 1);
-	}
-	else
-		IDirect3DDevice9_SetPixelShader(gl.device, gl.blit_pixel);
+	IDirect3DDevice9_SetPixelShader(gl.device, gl.blit_pixel);
 	IDirect3DDevice9_SetTexture(gl.device, 0, source->d3d);
 	IDirect3DDevice9_SetSamplerState(gl.device, 0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
 	IDirect3DDevice9_SetSamplerState(gl.device, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
@@ -4629,14 +4626,6 @@ static void APIENTRY x360_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLi
 			return;
 		width = destination->width;
 		height = destination->height;
-	}
-	if (!gl.draw_framebuffer && gl.gamma_power == 0.0f)
-	{
-		double gamma = config_real("display.gamma");
-
-		gl.gamma_power = gamma > 0.1 && gamma < 10.0 ? (float)(1.0 / gamma) : 1.0f;
-		if (gl.gamma_power != 1.0f)
-			x360_log("gl: display.gamma %.2f: the picture raised to %.3f on its way out", gamma, gl.gamma_power);
 	}
 	u0 = (float)sx0 / (float)source->width;
 	u1 = (float)sx1 / (float)source->width;
