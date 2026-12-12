@@ -129,7 +129,7 @@ void x360_frame_counters_present(const char *renderer)
 		c->gpu_commands_ms / frames, c->gpu_other_ms / frames);
 	x360_log("frame (%s): a frame: %lu draws (%lu in effects), %lu clears, %lu resolves, %lu occlusion queries "
 		"(%lu waits), %lu render states, %lu sampler states, %lu textures, %lu+%lu constants, %lu shaders, "
-		"%lu declarations, %lu streams, %lu index buffers; copied %lu KB vertices, %lu KB indices, %lu KB texels; "
+		"%lu declarations, %lu streams, %lu index buffers; copied %lu KB vertices (%lu draws' constant attributes reused, %lu KB), %lu KB indices (%lu draws' reused, %lu KB), %lu KB texels; "
 		"in %lu frames: %lu texture uploads, %lu shaders made; %lu locks asked (%lu on memory drawn in place, %lu busy, %lu waited)",
 		renderer, (unsigned long)(c->draws / frames), (unsigned long)(c->effect_draws / frames),
 		(unsigned long)(c->clears / frames), (unsigned long)(c->resolves / frames),
@@ -139,7 +139,9 @@ void x360_frame_counters_present(const char *renderer)
 		(unsigned long)(c->vertex_constants / frames), (unsigned long)(c->pixel_constants / frames),
 		(unsigned long)(c->shaders / frames), (unsigned long)(c->declarations / frames),
 		(unsigned long)(c->streams / frames), (unsigned long)(c->index_buffers / frames),
-		(unsigned long)(c->ring_bytes / frames / 1024), (unsigned long)(c->index_bytes / frames / 1024),
+		(unsigned long)(c->ring_bytes / frames / 1024), (unsigned long)(c->constant_reuses / frames),
+		(unsigned long)(c->constant_reused_bytes / frames / 1024), (unsigned long)(c->index_bytes / frames / 1024),
+		(unsigned long)(c->index_reuses / frames), (unsigned long)(c->index_reused_bytes / frames / 1024),
 		(unsigned long)(c->texture_bytes / frames / 1024), c->frames, c->texture_uploads, c->shaders_made,
 		c->lock_asked, c->lock_marked, c->lock_busy, c->lock_waits);
 	memset(c, 0, sizeof(*c));
