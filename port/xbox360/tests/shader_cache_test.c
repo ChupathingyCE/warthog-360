@@ -5,12 +5,15 @@ The shader cache that ships with the build (port/xbox360/shaders,
 tools/xbox360_shader_cache.sh) against this build's translator: every
 shader in its list (shader_cache.bin, the GLSL the game drew with) is
 translated as the console translates it (x360_glsl.c), named as the
-console names it (x360_shader_key.h), and its compiled file must be in the
-folder. A change to the translator that leaves the shipped files behind
-fails here instead of on the console, where each missing shader is a
-compile in the middle of a draw (about 230 ms). Make the cache again then.
+console names it (x360_shader_key.h), and its compiled shader must be in
+the shader pack the build ships (tools/xbox360_shader_pack.py), found as
+the console finds it (x360_shader_pack.h), or without a pack, its
+compiled file in the folder. A change to the translator that leaves the
+shipped shaders behind fails here instead of on the console, where each
+missing shader is a compile in the middle of a draw (about 230 ms). Make
+the cache again then.
 
-	shader_cache_test FOLDER
+	shader_cache_test FOLDER [PACK]
 	shader_cache_test --names FOLDER
 
 --names prints the file names the list's shaders have instead, one a line,
@@ -29,6 +32,7 @@ _XDK_VER is the XDK the cache was made with (run.sh).
 
 #include "x360_glsl.h"
 #include "x360_shader_key.h"
+#include "x360_shader_pack.h"
 
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
@@ -76,16 +80,26 @@ static unsigned char *file_read(const char *path, long *size)
 int main(int argc, char **argv)
 {
 	char path[1024];
-	unsigned char *list;
-	long size, at = 8;
+	unsigned char *list, *pack = NULL;
+	long size, at = 8, pack_size = 0, pack_count = 0;
 	unsigned long texts = 0, found = 0, missing = 0;
 	int names = argc == 3 && !strcmp(argv[1], "--names");
-	const char *folder = argv[argc - 1];
+	const char *folder = names ? argv[2] : argv[1];
 
-	if (argc != 2 && !names)
+	if (argc != 2 && argc != 3)
 	{
-		fprintf(stderr, "usage: %s [--names] FOLDER\n", argv[0]);
+		fprintf(stderr, "usage: %s [--names] FOLDER | FOLDER PACK\n", argv[0]);
 		return 2;
+	}
+	if (argc == 3 && !names)
+	{
+		pack = file_read(argv[2], &pack_size);
+		pack_count = x360_shader_pack_entries(pack, (unsigned long)pack_size);
+		if (pack_count < 0)
+		{
+			fprintf(stderr, "%s: %s is not a whole shader pack\n", argv[0], argv[2]);
+			return 1;
+		}
 	}
 	snprintf(path, sizeof(path), "%s/shader_cache.bin", folder);
 	list = file_read(path, &size);
@@ -129,6 +143,22 @@ int main(int argc, char **argv)
 				printf("%s\n", path + strlen(folder) + 1);
 				continue;
 			}
+			if (pack)
+			{
+				unsigned long length;
+
+				if (x360_shader_pack_find(pack, pack_count, key, type == GL_VERTEX_SHADER, &length))
+					found++;
+				else
+				{
+					if (missing < 10)
+						fprintf(stderr, "%s: the pack has no %s shader %08lx%08lx of the list\n", argv[0],
+							type == GL_VERTEX_SHADER ? "vertex" : "fragment", (unsigned long)(key >> 32),
+							(unsigned long)(key & 0xFFFFFFFFUL));
+					missing++;
+				}
+				continue;
+			}
 			file = fopen(path, "rb");
 			if (file)
 			{
@@ -149,9 +179,14 @@ int main(int argc, char **argv)
 			break;
 	}
 	free(list);
+	free(pack);
 	if (names)
 		return 0;
-	printf("%s: %lu of the list's %lu shaders have their compiled file\n", argv[0], found, texts);
+	if (pack_size)
+		printf("%s: %lu of the list's %lu shaders are in the pack (%ld shaders)\n", argv[0], found, texts,
+			pack_count);
+	else
+		printf("%s: %lu of the list's %lu shaders have their compiled file\n", argv[0], found, texts);
 	if (missing)
 	{
 		fprintf(stderr, "%s: %lu shaders would be compiled on the console: make the cache again "

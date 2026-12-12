@@ -828,6 +828,9 @@ static BOOL gl_ready(void)
 
 		gl.blit_declaration = D3DDevice_CreateVertexDeclaration(elements);
 	}
+	/* the shaders that ship with the build, read in one go before the game
+	makes them all (its start-up warming, xgpu_shader_cache_warm) */
+	x360_shader_cache_open();
 	gl.ready = TRUE;
 	x360_log("gl: ready (EDRAM from tile %lu, rings %u MB and %u MB)", (unsigned long)gl.edram_next,
 		RING_VERTEX_SIZE >> 20, RING_INDEX_SIZE >> 20);
@@ -2190,8 +2193,8 @@ static void targets_written(void)
 for the log */
 static struct
 {
-	unsigned long compiled, read, written;
-	unsigned long compile_ms, read_ms;
+	unsigned long compiled, read, read_from_pack, written;
+	unsigned long compile_ms, read_ms, translate_ms;
 	unsigned long logged;
 } shader_stats;
 
@@ -2208,7 +2211,12 @@ static BOOL shader_compile(struct shader *shader)
 	shader->compiled = TRUE;
 	if (!shader->source)
 		return FALSE;
-	shader->hlsl = x360_glsl_to_hlsl(shader->source, vertex);
+	{
+		DWORD started = GetTickCount();
+
+		shader->hlsl = x360_glsl_to_hlsl(shader->source, vertex);
+		shader_stats.translate_ms += GetTickCount() - started;
+	}
 	if (!shader->hlsl)
 		return FALSE;
 	debug_load();
@@ -2257,7 +2265,8 @@ static BOOL shader_compile(struct shader *shader)
 	{
 		DWORD started = GetTickCount();
 		unsigned long size = 0;
-		void *cached = x360_shader_cache_load(key, vertex, &size);
+		int from_pack = 0;
+		void *cached = x360_shader_cache_load(key, vertex, &size, &from_pack);
 
 		if (cached && SUCCEEDED(D3DXCreateBuffer((DWORD)size, &code)) && code)
 		{
@@ -2274,6 +2283,7 @@ static BOOL shader_compile(struct shader *shader)
 		if (code)
 		{
 			shader_stats.read++;
+			shader_stats.read_from_pack += from_pack ? 1 : 0;
 			X360_COUNT(shaders_made, 1);
 			shader_stats.read_ms += GetTickCount() - started;
 		}
@@ -2289,9 +2299,9 @@ static BOOL shader_compile(struct shader *shader)
 		shader_stats.compiled++;
 		X360_COUNT(shaders_made, 1);
 		shader_stats.compile_ms += GetTickCount() - started;
-		/* (one the shipped cache did not have: its file name, for the
-		next tools/xbox360_shader_cache.sh run) */
-		x360_log("gl: compiled %08lx%08lx.%s in %lu ms (not in game:\\shaders)", (unsigned long)(key >> 32),
+		/* (one the shader pack did not have: its file name, for the next
+		tools/xbox360_shader_cache.sh run, which collects game:\shaders) */
+		x360_log("gl: compiled %08lx%08lx.%s in %lu ms (not in the shader pack)", (unsigned long)(key >> 32),
 			(unsigned long)key, vertex ? "vsh" : "psh", (unsigned long)(GetTickCount() - started));
 		if (SUCCEEDED(result) && code && x360_shader_cache_store(key, vertex, code->lpVtbl->GetBufferPointer(code),
 			(unsigned long)code->lpVtbl->GetBufferSize(code)))
@@ -5504,9 +5514,11 @@ static void x360_gl_swap_timed(void)
 		shader_stats.logged != shader_stats.compiled + shader_stats.read)
 	{
 		shader_stats.logged = shader_stats.compiled + shader_stats.read;
-		x360_log("gl: shaders so far: %lu compiled (%lu ms), %lu read from game:\\shaders (%lu ms), %lu written there",
+		x360_log("gl: shaders so far: %lu compiled (%lu ms), %lu read (%lu ms; %lu from the shader pack, %lu from "
+			"game:\\shaders), %lu written there; %lu ms translating",
 			shader_stats.compiled, shader_stats.compile_ms, shader_stats.read, shader_stats.read_ms,
-			shader_stats.written);
+			shader_stats.read_from_pack, shader_stats.read - shader_stats.read_from_pack, shader_stats.written,
+			shader_stats.translate_ms);
 	}
 	frame_first_draw = gl.draws;
 	if (debug.flush_window_every && gl.frame % debug.flush_window_every == 0)

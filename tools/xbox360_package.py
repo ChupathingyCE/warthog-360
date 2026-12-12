@@ -6,14 +6,16 @@
 writes OUT/default.xex (build/xbox360/default.xex, from `ninja xbox360`),
 OUT/maps with the maps folder's *.map and loading.tga, and the shader cache
 that ships with the build (port/xbox360/shaders, made by
-tools/xbox360_shader_cache.sh): OUT/shaders with the compiled shaders and
-OUT/shader_cache.bin, the game's list of them. Copy OUT to the Xbox 360 hard
+tools/xbox360_shader_cache.sh): OUT/shader_pack.bin with the compiled
+shaders in one file (tools/xbox360_shader_pack.py) and OUT/shader_cache.bin,
+the game's list of them. Copy OUT to the Xbox 360 hard
 drive (e.g. Hdd1:\\Games\\Warthog\\) or launch directly in Xenia.
 """
 
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,8 +47,6 @@ def main() -> int:
         return 1
     shaders = sorted(p for p in args.shaders.glob("*") if p.suffix in (".vsh", ".psh") and p.is_file())
     shader_list = args.shaders / "shader_cache.bin"
-    if shaders:
-        (out / "shaders").mkdir(parents=True, exist_ok=True)
     files = []
     if not args.no_maps:
         files = sorted(maps.glob("*.map")) + [p for p in [maps / "loading.tga"] if p.is_file()]
@@ -58,12 +58,13 @@ def main() -> int:
     shutil.copy2(args.xex, out / "default.xex")
     for path in files:
         place(path, out / "maps" / path.name)
-    for path in shaders:
-        place(path, out / "shaders" / path.name)
+    if shaders:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("xbox360_shader_pack.py")), "pack",
+                        str(args.shaders), str(out / "shader_pack.bin")], check=True, stdout=subprocess.DEVNULL)
     if shader_list.is_file():
         place(shader_list, out / "shader_cache.bin")
     print(f"{out}: default.xex, {'no maps' if args.no_maps else f'{len(files)} map files'}, "
-          f"{len(shaders)} cached shaders{' and shader_cache.bin' if shader_list.is_file() else ''}")
+          f"{len(shaders)} shaders in shader_pack.bin{' and shader_cache.bin' if shader_list.is_file() else ''}")
     return 0
 
 

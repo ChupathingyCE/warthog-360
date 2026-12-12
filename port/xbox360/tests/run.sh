@@ -11,7 +11,8 @@
 #                                render target the game draws into gets
 #                                EDRAM (edram_test.c), and that the shader
 #                                cache that ships with the build has a file
-#                                for every shader in its list
+#                                for every shader in its list, and the
+#                                shader pack made of them an entry for each
 #                                (shader_cache_test.c), and that
 #                                display.gamma's table is right
 #                                (gamma_table_test.c)
@@ -111,4 +112,8 @@ XDK_VER=${XDK_VER:-21256}
 $CC -std=c99 -Wall -Wextra -Werror $SAN -D_XDK_VER=$XDK_VER -Iport/xbox360/src \
 	port/xbox360/tests/shader_cache_test.c port/xbox360/src/x360_glsl.c -o "$OUT/shader_cache_test"
 "$OUT/shader_cache_test" port/xbox360/shaders
+# and in the shader pack the build ships (tools/xbox360_shader_pack.py, as
+# tools/xbox360_package.py makes it), found as the console finds it
+python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
+"$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
 echo "$0: ok"

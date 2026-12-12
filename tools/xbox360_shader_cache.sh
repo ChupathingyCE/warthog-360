@@ -7,9 +7,11 @@
 # keeps what the console compiled: the GL layer's compiled shaders
 # (game:\shaders, one file each, x360_shader_cache.c) and the game's own
 # list of the shaders it drew with (shader_cache.bin, which the game makes
-# at start-up). With both in the game's folder, a shader is a file read
-# instead of a compile in the middle of a draw (about 230 ms each on the
-# console).
+# at start-up). The build ships them as the shader pack
+# (tools/xbox360_shader_pack.py, shader_pack.bin) and the list: the console
+# reads the pack once as it starts and makes every listed shader before the
+# first frame, instead of a compile in the middle of a draw (about 230 ms
+# each on the console).
 #
 #   configure.py ... --x360-shader-cache-build && ninja xbox360
 #   tools/xbox360_shader_cache.sh --host linux-box --xenia PATH --maps-root SCRIPT
@@ -50,7 +52,10 @@
 # build is safe with another, only less complete. Make it again when the
 # shader translators (the game's nv2a_*.c, x360_glsl.c) or the XDK change.
 # A console compiles whatever is missing, as before, and its port.txt names
-# each one ("gl: compiled ... (not in game:\shaders)").
+# each one ("gl: compiled ... (not in the shader pack)"). Each run is given
+# the chain's shaders so far as a pack, as the console gets them, and its
+# new ones are collected from the game:\shaders folder the console keeps
+# them in.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -148,8 +153,8 @@ chain() {
 			variant_settings "$variant"
 			printf '[debug]\ndraw_every_shader = true\ntest_input = "bot:%d"\n' "$((pass * 10 + number))"
 		} > "$run.put/config.toml"
-		cp -R "$cache/shaders" "$run.put/shaders"
-		put=(--put "$run.put/config.toml" --put "$run.put/shaders")
+		python3 tools/xbox360_shader_pack.py pack "$cache/shaders" "$run.put/shader_pack.bin" > /dev/null
+		put=(--put "$run.put/config.toml" --put "$run.put/shader_pack.bin")
 		if [ -f "$cache/shader_cache.bin" ]; then
 			cp "$cache/shader_cache.bin" "$run.put/shader_cache.bin"
 			put+=(--put "$run.put/shader_cache.bin")
@@ -167,7 +172,7 @@ chain() {
 			if [ -f "$run/$phase/shader_cache.bin" ]; then
 				cp "$run/$phase/shader_cache.bin" "$cache/shader_cache.bin"
 			fi
-			made=$((made + $(lines "(not in game:.shaders)" "$run/$phase/port.txt")))
+			made=$((made + $(lines "(not in the shader pack)" "$run/$phase/port.txt")))
 		done
 		note=
 		drawn=$(lines "drawn through every shader" "$run/map/port.txt")
@@ -246,17 +251,17 @@ done
 run="$logs/last"
 rm -rf "$run.put"
 mkdir -p "$run.put"
-cp -R "$out" "$run.put/shaders"
-mv "$run.put/shaders/shader_cache.bin" "$run.put/shader_cache.bin"
+python3 tools/xbox360_shader_pack.py pack "$out" "$run.put/shader_pack.bin" > /dev/null
+cp "$out/shader_cache.bin" "$run.put/shader_cache.bin"
 printf '[display]\nprepare_shaders = false\n' > "$run.put/config.toml"
 tools/xenia_smoke_remote.sh --host "$host" --xenia "$xenia" --maps-root "$maps_root" --xex "$xex" --logs "$run" \
 	--map "$(map_path bloodgulch)" --seconds 10 --shots-every 0 --timeout 2400 --put "$run.put/config.toml" \
-	--put "$run.put/shaders" --put "$run.put/shader_cache.bin" > "$run.out" 2>&1 || true
+	--put "$run.put/shader_pack.bin" --put "$run.put/shader_cache.bin" > "$run.out" 2>&1 || true
 rm -rf "$run.put"
 for phase in menu map; do
 	cp "$run/$phase/shaders"/*.vsh "$run/$phase/shaders"/*.psh "$out/" 2> /dev/null || true
 done
-echo "last boot: $(lines "(not in game:.shaders)" "$run/menu/port.txt") compiled at start-up" | tee -a "$coverage"
+echo "last boot: $(lines "(not in the shader pack)" "$run/menu/port.txt") compiled at start-up" | tee -a "$coverage"
 xdk=$(grep -h -o "gl: shader cache version: .* xdk [0-9]*" "$run/menu/port.txt" | head -1 | sed 's/.* xdk //')
 if [ -z "$xdk" ]; then
 	echo "$0: no XDK in $run/menu/port.txt (\"gl: shader cache version\")" >&2
@@ -275,7 +280,8 @@ for file in "$out"/*.vsh "$out"/*.psh; do
 	fi
 done
 echo "left out $left_out files no shader in the list names (XDK $xdk)" | tee -a "$coverage"
-build/xbox360-tests/shader_cache_test "$out" 2>&1 | tail -3 | tee -a "$coverage"
+python3 tools/xbox360_shader_pack.py pack "$out" build/xbox360-tests/shader_pack.bin | tee -a "$coverage"
+build/xbox360-tests/shader_cache_test "$out" build/xbox360-tests/shader_pack.bin 2>&1 | tail -3 | tee -a "$coverage"
 echo "shader cache in $out: $(ls "$out" | grep -c '\.vsh$') vertex and $(ls "$out" | grep -c '\.psh$') pixel" \
 	"shaders (was $before_all), $(du -sk "$out" | cut -f1) KB$(
 	[ -f "$out/shader_cache.bin" ] && echo "; shader_cache.bin: $(python3 tools/xbox360_shader_list.py count "$out/shader_cache.bin")")" |
