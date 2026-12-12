@@ -17,7 +17,10 @@
 #                                translator's stamp is x360_glsl.c's and
 #                                the pack's GLSL index this translator's,
 #                                and that display.gamma's table is right
-#                                (gamma_table_test.c)
+#                                (gamma_table_test.c), and that a map's
+#                                swapped copy is used only for its own map,
+#                                part and swap version, and whole
+#                                (map_swap_cache_test.c)
 #
 # CC picks the compiler (default: cc). The binaries go to build/xbox360-tests.
 # Run from this repository, with the game in chupathingyce/ (git submodule
@@ -106,6 +109,20 @@ done
 $CC -std=c99 -Wall -Wextra -Werror $SAN -Iport/xbox360/src port/xbox360/tests/gamma_table_test.c -lm \
 	-o "$OUT/gamma_table_test"
 "$OUT/gamma_table_test"
+# the maps' swapped copies (x360_map_swap_cache.c, over the few console
+# calls it makes, in a folder of the test's own): a copy is read back whole,
+# and never used for another map, part or swap version, nor when damaged
+if [ -f "$G/port/console/include/map_swap_cache.h" ]; then
+	$CC -std=gnu99 -Wall -Wextra -Werror $SAN -DX360_MAP_SWAP_CACHE_HOST -Iport/xbox360/tests \
+		-I$G/port/console/include port/xbox360/tests/map_swap_cache_test.c port/xbox360/src/x360_map_swap_cache.c \
+		-o "$OUT/map_swap_cache_test"
+	"$OUT/map_swap_cache_test" > "$OUT/map_swap_cache_test.txt" || {
+		cat "$OUT/map_swap_cache_test.txt"
+		exit 1
+	}
+else
+	echo "$0: the game has no map_swap_cache.h yet: the maps' swapped copies are not checked"
+fi
 # the shader cache that ships with the build: every shader in its list has
 # its compiled file, named as the console names it (shader_cache_test.c).
 # XDK_VER is the XDK the cache was made with (its runs' port.txt: "gl: shader

@@ -33,6 +33,10 @@
 #             command: "set player_spawn_count 4" for split screen, or
 #             "later debug_camera_load" in a developer-tools build); may
 #             be given more than once
+# --map-again boot into the map a second time, in the same game folder
+#             (a phase of its own, map-again): what the first boot left on
+#             the drive (game:\cache: console.map_swap_cache's copies) is
+#             still there
 # --shots-every a screenshot of the display every N seconds while a phase
 #             runs, and one more at its end, in the phase's shots folder
 #             (default 15; 0 for none). Needs ImageMagick's import
@@ -71,6 +75,7 @@ shots_every=15
 puts=()
 init_lines=
 xenia_args=()
+map_again=0
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -87,6 +92,7 @@ while [ $# -gt 0 ]; do
 		--put) puts+=("$2"); shift 2 ;;
 		--xenia-arg) xenia_args+=("$2"); shift 2 ;;
 		--shots-every) shots_every=$2; shift 2 ;;
+		--map-again) map_again=1; shift ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
@@ -411,6 +417,11 @@ head -1 "$out/menu/result.txt" >> "$out/summary.txt"
 # follows its tags and its structure bsp)
 phase map "${init_lines}map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" "$seconds" || status=1
 head -1 "$out/map/result.txt" >> "$out/summary.txt"
+if [ "$map_again" = 1 ]; then
+	phase map-again "${init_lines}map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" \
+		"$seconds" || status=1
+	head -1 "$out/map-again/result.txt" >> "$out/summary.txt"
+fi
 rm -rf "$data" "$game" "$out/shim"
 if [ "$status" = 0 ]; then
 	echo "xenia smoke: PASS (Xenia only; not an Xbox 360)"
