@@ -81,18 +81,10 @@ Delta link files (`delta_device.key`, `delta_link.txt`).
   ([#40](https://github.com/ChupathingyCE/warthog-360/issues/40)).
 - **Shadows and dark areas** are much darker than on the original Xbox
   ([#45](https://github.com/ChupathingyCE/warthog-360/issues/45)).
-- **Settings and the button layout don't save** from the menus
-  ([#8](https://github.com/ChupathingyCE/warthog-360/issues/8)). Edit
-  `config.toml` instead.
-- **Joining games in progress and OpenCE games** may still fail
-  ([#10](https://github.com/ChupathingyCE/warthog-360/issues/10)).
 - **No movies.** The intro and attract videos are skipped.
-- **The campaign** is still being tested. 343 Guilty Spark is dark and
-  slow ([#16](https://github.com/ChupathingyCE/warthog-360/issues/16)).
-- **The native renderer** is a test. Menus, the HUD and the weapon can be
-  missing, and two-player split screen shows a black screen
-  ([#37](https://github.com/ChupathingyCE/warthog-360/issues/37),
-  [#51](https://github.com/ChupathingyCE/warthog-360/issues/51)).
+- **The campaign** is still being tested.
+- **The native renderer** is a test. Two-player split screen shows a black
+  screen ([#51](https://github.com/ChupathingyCE/warthog-360/issues/51)).
 
 ## Reporting problems
 
@@ -125,17 +117,15 @@ writes it with every setting, commented out at its default. To change one:
 2. Remove the `# ` in front of the setting and change its value.
 3. Copy it back and restart the game.
 
-These are the 360's own settings:
+These are the 360's own settings. The renderer test switches are in
+[port/xbox360/README.md](port/xbox360/README.md#developer-tools).
+
 
 | Setting | What it does |
 | --- | --- |
 | `display.renderer` | `"gl"` (the default) draws through the OpenGL layer. `"native"` is the console's own renderer, a test. If the native one can't start, the game uses `"gl"`. |
-| `console.native_tiled_textures` | A test for the native renderer: `true` keeps textures in the GPU's tiled layout. Off by default. |
-| `console.native_in_place` | The native renderer reads the map's vertices where they are. `false` copies them each frame instead, to compare when models look broken. On by default. |
-| `console.visibility_test_runs` | Draws the lens flares' visibility tests as one run. The picture is the same. `false` draws each one in full, to compare. On by default. |
+| `display.gamma` | The picture's gamma, with the default renderer. `1.0` (the default) leaves it as it is. Change it to match an original Xbox on the same TV. |
 | `console.perf_log` | `true` writes a line to `debug.txt` once a second with the frame time and each part of the frame. For finding what makes a scene slow. |
-| `console.widget_pool_log` | `true` logs each new high in the menus' widget memory. For development. |
-| `console.picture_frame` | For comparing the renderers: saves the picture of this frame number beside the game. `0` (the default) saves none. |
 
 The file also has the PC builds' settings. Game ones work as on a PC: field
 of view, the HUD's timers, chat, the scoreboard, and music and effects
@@ -275,6 +265,7 @@ The port's history up to this repository is in
 
 - The game: [ChupathingyCE/chupathingyce](https://github.com/ChupathingyCE/chupathingyce)
 - The original Xbox: [ChupathingyCE/warthog-xbox](https://github.com/ChupathingyCE/warthog-xbox)
+- Help for playing online and settings: [Chupathingy's help](https://github.com/ChupathingyCE/chupathingyce/blob/main/docs/play/README.md)
 - Games online now: [stats.chupathingy.org](https://stats.chupathingy.org)
 - Discord: [discord.gg/chupathingy](https://discord.gg/chupathingy)
   (#warthog-support for help, #warthog-dev for development)
