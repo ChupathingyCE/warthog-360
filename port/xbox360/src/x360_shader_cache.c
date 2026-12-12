@@ -14,6 +14,13 @@ a lookup in memory, not a file to open. The pack is made from the
 compiled shaders tools/xbox360_shader_cache.sh keeps (port/xbox360/shaders)
 by tools/xbox360_shader_pack.py.
 
+The pack's GLSL index names each shader by the GLSL the game hands over
+(x360_shader_cache_load_glsl), so a shader in it is found without
+translating its GLSL to HLSL first, which was most of the start-up's
+shader time. The index holds for one translator (x360_glsl.c) and one
+cache version (x360_shader_key.h); a pack made for others is used by the
+HLSL keys alone, as before, and port.txt says so.
+
 A shader the pack does not have is compiled on the console, logged, and
 kept in game:\shaders (one file each), so the next start reads it from
 there; the generator collects those files for the next pack. A file is
@@ -57,6 +64,9 @@ static struct
 	unsigned char *bytes;
 	unsigned long size;
 	long count;
+	/* the GLSL index, when it was made for this build (else 0) */
+	const unsigned char *glsl_entries;
+	long glsl_count;
 } pack;
 
 static unsigned long bytes_check(const unsigned char *bytes, unsigned long size)
@@ -119,11 +129,55 @@ void x360_shader_cache_open(void)
 	}
 	x360_log("shaders: the shader pack has %ld shaders (%lu KB), read in %lu ms", pack.count, pack.size / 1024,
 		(unsigned long)(GetTickCount() - started));
+	{
+		const char *identity;
+		unsigned long length;
+		const unsigned char *entries;
+		long count = x360_shader_pack_glsl(pack.bytes, pack.size, &identity, &length, &entries);
+
+		if (count < 0)
+			x360_log("shaders: the shader pack has no GLSL index: each shader is translated to find it");
+		else if (length != sizeof(X360_SHADER_GLSL_IDENTITY) - 1 ||
+			memcmp(identity, X360_SHADER_GLSL_IDENTITY, length))
+		{
+			x360_log("shaders: the shader pack's GLSL index was made for \"%.*s\", not this build's \"%s\": each "
+				"shader is translated to find it", (int)length, identity, X360_SHADER_GLSL_IDENTITY);
+		}
+		else
+		{
+			pack.glsl_entries = entries;
+			pack.glsl_count = count;
+			x360_log("shaders: the shader pack's GLSL index has %ld shaders (translator %s)", count,
+				X360_GLSL_TRANSLATOR);
+		}
+	}
 }
 
 unsigned long long x360_shader_cache_key(const char *text, int vertex)
 {
 	return x360_shader_key(text, vertex);
+}
+
+void *x360_shader_cache_load_glsl(const char *glsl, int vertex, unsigned long *size, unsigned long long *key)
+{
+	unsigned long length = 0;
+	const unsigned char *found;
+	unsigned char *bytes;
+
+	*size = 0;
+	*key = 0;
+	x360_shader_cache_open();
+	if (!pack.glsl_entries || !glsl || !x360_shader_pack_glsl_find(pack.glsl_entries, pack.glsl_count,
+		x360_shader_glsl_key(glsl, vertex), vertex, key))
+	{
+		return NULL;
+	}
+	found = x360_shader_pack_find(pack.bytes, pack.count, *key, vertex, &length);
+	if (!found || (bytes = malloc(length)) == NULL)
+		return NULL;
+	memcpy(bytes, found, length);
+	*size = length;
+	return bytes;
 }
 
 void *x360_shader_cache_load(unsigned long long key, int vertex, unsigned long *size, int *from_pack)

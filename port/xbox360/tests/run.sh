@@ -13,8 +13,10 @@
 #                                cache that ships with the build has a file
 #                                for every shader in its list, and the
 #                                shader pack made of them an entry for each
-#                                (shader_cache_test.c), and that
-#                                display.gamma's table is right
+#                                (shader_cache_test.c), and that the
+#                                translator's stamp is x360_glsl.c's and
+#                                the pack's GLSL index this translator's,
+#                                and that display.gamma's table is right
 #                                (gamma_table_test.c)
 #
 # CC picks the compiler (default: cc). The binaries go to build/xbox360-tests.
@@ -111,9 +113,30 @@ $CC -std=c99 -Wall -Wextra -Werror $SAN -Iport/xbox360/src port/xbox360/tests/ga
 XDK_VER=${XDK_VER:-21256}
 $CC -std=c99 -Wall -Wextra -Werror $SAN -D_XDK_VER=$XDK_VER -Iport/xbox360/src \
 	port/xbox360/tests/shader_cache_test.c port/xbox360/src/x360_glsl.c -o "$OUT/shader_cache_test"
+# the translator's stamp (X360_GLSL_TRANSLATOR, x360_shader_key.h) is
+# x360_glsl.c's hash: a change to the translator changes the stamp, so a
+# shader pack whose GLSL index another translator made is never used by
+# its GLSL (the console would take shaders translated another way)
+stamp=$(python3 tools/xbox360_shader_pack.py stamp port/xbox360/src/x360_glsl.c)
+grep -q "^#define X360_GLSL_TRANSLATOR \"$stamp\"\$" port/xbox360/src/x360_shader_key.h || {
+	echo "$0: x360_glsl.c changed: set X360_GLSL_TRANSLATOR in port/xbox360/src/x360_shader_key.h to" \
+		"\"$stamp\", then make the GLSL index again ($OUT/shader_cache_test --index port/xbox360/shaders >" \
+		"port/xbox360/shaders/glsl_index.txt)" >&2
+	exit 1
+}
 "$OUT/shader_cache_test" port/xbox360/shaders
+# the GLSL index the pack carries is this translator's (shader_cache_test
+# --index makes it)
+"$OUT/shader_cache_test" --index port/xbox360/shaders > "$OUT/glsl_index.txt"
+cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
+	diff port/xbox360/shaders/glsl_index.txt "$OUT/glsl_index.txt" | head -10 >&2 || true
+	echo "$0: port/xbox360/shaders/glsl_index.txt is not this translator's: make it again" \
+		"($OUT/shader_cache_test --index port/xbox360/shaders > port/xbox360/shaders/glsl_index.txt)" >&2
+	exit 1
+}
 # and in the shader pack the build ships (tools/xbox360_shader_pack.py, as
-# tools/xbox360_package.py makes it), found as the console finds it
+# tools/xbox360_package.py makes it), found as the console finds it, by its
+# HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
 echo "$0: ok"

@@ -15,10 +15,20 @@ the cache again then.
 
 	shader_cache_test FOLDER [PACK]
 	shader_cache_test --names FOLDER
+	shader_cache_test --index FOLDER
 
 --names prints the file names the list's shaders have instead, one a line,
 for tools/xbox360_shader_cache.sh to leave out the files no shader in the
 list has (a run's leftovers).
+
+--index prints the shader pack's GLSL index for this translator instead
+(FOLDER/glsl_index.txt, which tools/xbox360_shader_pack.py puts in the
+pack): its identity (X360_SHADER_GLSL_IDENTITY), then for each of the
+list's shaders, by GLSL key, its GLSL key, its kind and the key of the
+compiled shader its GLSL translates to. With a PACK, its GLSL index must
+be this build's and name each of the list's shaders as the translator
+does, or the console would translate each shader to find it at start-up
+(most of the start-up's shader time), or worse, take another's.
 
 The list is the console's, big-endian: a header, then records, a text
 ('S': its GL type, hash and length, the text) or a pair ('P': two hashes).
@@ -77,27 +87,65 @@ static unsigned char *file_read(const char *path, long *size)
 	return bytes;
 }
 
+struct glsl_entry
+{
+	unsigned long long glsl_key, key;
+	int vertex;
+};
+
+static int glsl_entry_order(const void *a, const void *b)
+{
+	const struct glsl_entry *left = a, *right = b;
+
+	if (left->glsl_key != right->glsl_key)
+		return left->glsl_key < right->glsl_key ? -1 : 1;
+	return left->vertex - right->vertex;
+}
+
 int main(int argc, char **argv)
 {
 	char path[1024];
 	unsigned char *list, *pack = NULL;
 	long size, at = 8, pack_size = 0, pack_count = 0;
-	unsigned long texts = 0, found = 0, missing = 0;
+	unsigned long texts = 0, found = 0, missing = 0, glsl_found = 0, glsl_missing = 0;
 	int names = argc == 3 && !strcmp(argv[1], "--names");
-	const char *folder = names ? argv[2] : argv[1];
+	int index = argc == 3 && !strcmp(argv[1], "--index");
+	const char *folder = names || index ? argv[2] : argv[1];
+	const unsigned char *glsl_entries = NULL;
+	long glsl_count = -1;
+	struct glsl_entry *glsl = NULL;
+	size_t glsl_used = 0;
 
 	if (argc != 2 && argc != 3)
 	{
-		fprintf(stderr, "usage: %s [--names] FOLDER | FOLDER PACK\n", argv[0]);
+		fprintf(stderr, "usage: %s [--names | --index] FOLDER | FOLDER PACK\n", argv[0]);
 		return 2;
 	}
-	if (argc == 3 && !names)
+	if (argc == 3 && !names && !index)
 	{
+		const char *identity;
+		unsigned long identity_length;
+
 		pack = file_read(argv[2], &pack_size);
 		pack_count = x360_shader_pack_entries(pack, (unsigned long)pack_size);
 		if (pack_count < 0)
 		{
 			fprintf(stderr, "%s: %s is not a whole shader pack\n", argv[0], argv[2]);
+			return 1;
+		}
+		glsl_count = x360_shader_pack_glsl(pack, (unsigned long)pack_size, &identity, &identity_length,
+			&glsl_entries);
+		if (glsl_count < 0)
+		{
+			fprintf(stderr, "%s: %s has no GLSL index (%s/glsl_index.txt)\n", argv[0], argv[2], folder);
+			return 1;
+		}
+		if (identity_length != strlen(X360_SHADER_GLSL_IDENTITY) ||
+			memcmp(identity, X360_SHADER_GLSL_IDENTITY, identity_length))
+		{
+			fprintf(stderr, "%s: %s's GLSL index was made for \"%.*s\", not this build's \"%s\": make it "
+				"again (%s --index %s > %s/glsl_index.txt)\n", argv[0], argv[2], (int)identity_length, identity,
+				X360_SHADER_GLSL_IDENTITY, argv[0], folder, folder);
 			return 1;
 		}
 	}
@@ -120,7 +168,7 @@ int main(int argc, char **argv)
 			unsigned long type = (unsigned long)big_endian(list + at + 1, 4);
 			unsigned long length = (unsigned long)big_endian(list + at + 13, 4);
 			char *text, *hlsl;
-			unsigned long long key;
+			unsigned long long key, glsl_key;
 			FILE *file;
 
 			if (at + 17 + (long)length > size)
@@ -131,11 +179,28 @@ int main(int argc, char **argv)
 			at += 17 + (long)length;
 			texts++;
 			hlsl = x360_glsl_to_hlsl(text, type == GL_VERTEX_SHADER);
+			glsl_key = x360_shader_glsl_key(text, type == GL_VERTEX_SHADER);
 			free(text);
 			if (!hlsl)
 				continue;
 			key = x360_shader_key(hlsl, type == GL_VERTEX_SHADER);
 			free(hlsl);
+			if (index)
+			{
+				struct glsl_entry *grown = realloc(glsl, (glsl_used + 1) * sizeof(*glsl));
+
+				if (!grown)
+				{
+					fprintf(stderr, "%s: out of memory\n", argv[0]);
+					return 1;
+				}
+				glsl = grown;
+				glsl[glsl_used].glsl_key = glsl_key;
+				glsl[glsl_used].vertex = type == GL_VERTEX_SHADER;
+				glsl[glsl_used].key = key;
+				glsl_used++;
+				continue;
+			}
 			snprintf(path, sizeof(path), "%s/%08lx%08lx.%s", folder, (unsigned long)(key >> 32),
 				(unsigned long)(key & 0xFFFFFFFFUL), type == GL_VERTEX_SHADER ? "vsh" : "psh");
 			if (names)
@@ -146,6 +211,7 @@ int main(int argc, char **argv)
 			if (pack)
 			{
 				unsigned long length;
+				unsigned long long indexed;
 
 				if (x360_shader_pack_find(pack, pack_count, key, type == GL_VERTEX_SHADER, &length))
 					found++;
@@ -156,6 +222,21 @@ int main(int argc, char **argv)
 							type == GL_VERTEX_SHADER ? "vertex" : "fragment", (unsigned long)(key >> 32),
 							(unsigned long)(key & 0xFFFFFFFFUL));
 					missing++;
+				}
+				/* (the GLSL index names the compiled shader the text
+				translates to, as the console finds it) */
+				if (x360_shader_pack_glsl_find(glsl_entries, glsl_count, glsl_key, type == GL_VERTEX_SHADER,
+					&indexed) && indexed == key)
+				{
+					glsl_found++;
+				}
+				else
+				{
+					if (glsl_missing < 10)
+						fprintf(stderr, "%s: the pack's GLSL index does not name %s shader %08lx%08lx of the "
+							"list\n", argv[0], type == GL_VERTEX_SHADER ? "vertex" : "fragment",
+							(unsigned long)(key >> 32), (unsigned long)(key & 0xFFFFFFFFUL));
+					glsl_missing++;
 				}
 				continue;
 			}
@@ -179,12 +260,43 @@ int main(int argc, char **argv)
 			break;
 	}
 	free(list);
-	free(pack);
 	if (names)
 		return 0;
+	if (index)
+	{
+		size_t entry;
+
+		qsort(glsl, glsl_used, sizeof(*glsl), glsl_entry_order);
+		printf("# The shader pack's GLSL index (port/xbox360/src/x360_shader_pack.h): the compiled\n"
+			"# shader each GLSL text in shader_cache.bin translates to, by its GLSL key, for the\n"
+			"# translator and cache version on the identity line. Made by\n"
+			"# port/xbox360/tests/shader_cache_test --index; port/xbox360/tests/run.sh checks it.\n"
+			"identity %s\n", X360_SHADER_GLSL_IDENTITY);
+		for (entry = 0; entry < glsl_used; entry++)
+		{
+			if (entry && !glsl_entry_order(&glsl[entry - 1], &glsl[entry]))
+				continue;
+			printf("%08lx%08lx %s %08lx%08lx\n", (unsigned long)(glsl[entry].glsl_key >> 32),
+				(unsigned long)(glsl[entry].glsl_key & 0xFFFFFFFFUL), glsl[entry].vertex ? "vsh" : "psh",
+				(unsigned long)(glsl[entry].key >> 32), (unsigned long)(glsl[entry].key & 0xFFFFFFFFUL));
+		}
+		free(glsl);
+		return 0;
+	}
+	free(pack);
 	if (pack_size)
-		printf("%s: %lu of the list's %lu shaders are in the pack (%ld shaders)\n", argv[0], found, texts,
-			pack_count);
+	{
+		printf("%s: %lu of the list's %lu shaders are in the pack (%ld shaders), %lu of them in its GLSL index "
+			"(%ld shaders, %s)\n", argv[0], found, texts, pack_count, glsl_found, glsl_count,
+			X360_SHADER_GLSL_IDENTITY);
+		if (glsl_missing)
+		{
+			fprintf(stderr, "%s: the GLSL index does not name %lu of the list's shaders: the console would "
+				"translate each to find it; make the index again (%s --index %s > %s/glsl_index.txt)\n",
+				argv[0], glsl_missing, argv[0], folder, folder);
+			return 1;
+		}
+	}
 	else
 		printf("%s: %lu of the list's %lu shaders have their compiled file\n", argv[0], found, texts);
 	if (missing)

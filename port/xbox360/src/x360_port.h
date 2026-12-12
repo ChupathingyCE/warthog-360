@@ -39,6 +39,12 @@ unsigned long long x360_shader_cache_key(const char *text, int vertex);
 from the pack, else from game:\shaders (one compiled on this console
 before); *from_pack (may be NULL) says which */
 void *x360_shader_cache_load(unsigned long long key, int vertex, unsigned long *size, int *from_pack);
+/* the compiled shader a GLSL text translates to (malloc'd, `size` bytes),
+found by the text in the shader pack's GLSL index, without translating it,
+and *key its name in the cache; NULL when the pack has no GLSL index made
+for this build, or the text is not in it (then translate it, and load by
+its key) */
+void *x360_shader_cache_load_glsl(const char *glsl, int vertex, unsigned long *size, unsigned long long *key);
 /* 1 if the compiled shader was written whole */
 int x360_shader_cache_store(unsigned long long key, int vertex, const void *code, unsigned long size);
 

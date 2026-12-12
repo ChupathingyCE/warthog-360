@@ -7,7 +7,8 @@ writes OUT/default.xex (build/xbox360/default.xex, from `ninja xbox360`),
 OUT/maps with the maps folder's *.map and loading.tga, and the shader cache
 that ships with the build (port/xbox360/shaders, made by
 tools/xbox360_shader_cache.sh): OUT/shader_pack.bin with the compiled
-shaders in one file (tools/xbox360_shader_pack.py) and OUT/shader_cache.bin,
+shaders in one file, with the folder's GLSL index in it
+(tools/xbox360_shader_pack.py) and OUT/shader_cache.bin,
 the game's list of them. Copy OUT to the Xbox 360 hard
 drive (e.g. Hdd1:\\Games\\Warthog\\) or launch directly in Xenia.
 """

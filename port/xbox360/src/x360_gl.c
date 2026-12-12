@@ -2202,10 +2202,32 @@ static void targets_written(void)
 for the log */
 static struct
 {
-	unsigned long compiled, read, read_from_pack, written;
+	unsigned long compiled, read, read_from_pack, read_by_glsl, written;
 	unsigned long compile_ms, read_ms, translate_ms;
 	unsigned long logged;
 } shader_stats;
+
+/* a compiled shader read from the cache (x360_shader_cache.c) as D3DX's
+buffer, with its constant table in shader->constants; NULL if it is not
+one (freed either way) */
+static LPD3DXBUFFER shader_code_read(struct shader *shader, void *cached, unsigned long size)
+{
+	LPD3DXBUFFER code = NULL;
+
+	if (cached && SUCCEEDED(D3DXCreateBuffer((DWORD)size, &code)) && code)
+	{
+		memcpy(code->lpVtbl->GetBufferPointer(code), cached, size);
+		if (FAILED(D3DXGetShaderConstantTable((const DWORD *)code->lpVtbl->GetBufferPointer(code),
+			&shader->constants)) || !shader->constants)
+		{
+			code->lpVtbl->Release(code);
+			code = NULL;
+			shader->constants = NULL;
+		}
+	}
+	free(cached);
+	return code;
+}
 
 static BOOL shader_compile(struct shader *shader)
 {
@@ -2213,23 +2235,42 @@ static BOOL shader_compile(struct shader *shader)
 	LPD3DXBUFFER code = NULL, errors = NULL;
 	int vertex = shader->type == GL_VERTEX_SHADER;
 	const char *location;
-	unsigned long long key;
+	unsigned long long key = 0;
 
 	if (shader->compiled)
 		return shader->vertex || shader->pixel;
 	shader->compiled = TRUE;
 	if (!shader->source)
 		return FALSE;
+	debug_load();
+	/* (in the shader pack's GLSL index: found by its GLSL, with no HLSL
+	made for it; the bring-up's epilogue changes the HLSL, so with it set
+	every shader is translated) */
+	if (!debug.epilogue)
+	{
+		DWORD started = GetTickCount();
+		unsigned long size = 0;
+
+		code = shader_code_read(shader, x360_shader_cache_load_glsl(shader->source, vertex, &size, &key), size);
+		if (code)
+		{
+			shader_stats.read++;
+			shader_stats.read_from_pack++;
+			shader_stats.read_by_glsl++;
+			X360_COUNT(shaders_made, 1);
+			shader_stats.read_ms += GetTickCount() - started;
+		}
+	}
+	if (!code)
 	{
 		DWORD started = GetTickCount();
 
 		shader->hlsl = x360_glsl_to_hlsl(shader->source, vertex);
 		shader_stats.translate_ms += GetTickCount() - started;
+		if (!shader->hlsl)
+			return FALSE;
 	}
-	if (!shader->hlsl)
-		return FALSE;
-	debug_load();
-	if (vertex && debug.epilogue)
+	if (shader->hlsl && vertex && debug.epilogue)
 	{
 		/* bring-up: epilogue=1 takes the captured clip branch always,
 		epilogue=2 outputs the captured clip position itself */
@@ -2270,25 +2311,14 @@ static BOOL shader_compile(struct shader *shader)
 		}
 	}
 	/* (compiled on an earlier run: x360_shader_cache.c) */
-	key = x360_shader_cache_key(shader->hlsl, vertex);
+	if (!code)
 	{
 		DWORD started = GetTickCount();
 		unsigned long size = 0;
 		int from_pack = 0;
-		void *cached = x360_shader_cache_load(key, vertex, &size, &from_pack);
 
-		if (cached && SUCCEEDED(D3DXCreateBuffer((DWORD)size, &code)) && code)
-		{
-			memcpy(code->lpVtbl->GetBufferPointer(code), cached, size);
-			if (FAILED(D3DXGetShaderConstantTable((const DWORD *)code->lpVtbl->GetBufferPointer(code),
-				&shader->constants)) || !shader->constants)
-			{
-				code->lpVtbl->Release(code);
-				code = NULL;
-				shader->constants = NULL;
-			}
-		}
-		free(cached);
+		key = x360_shader_cache_key(shader->hlsl, vertex);
+		code = shader_code_read(shader, x360_shader_cache_load(key, vertex, &size, &from_pack), size);
 		if (code)
 		{
 			shader_stats.read++;
@@ -5682,11 +5712,11 @@ static void x360_gl_swap_timed(void)
 		shader_stats.logged != shader_stats.compiled + shader_stats.read)
 	{
 		shader_stats.logged = shader_stats.compiled + shader_stats.read;
-		x360_log("gl: shaders so far: %lu compiled (%lu ms), %lu read (%lu ms; %lu from the shader pack, %lu from "
-			"game:\\shaders), %lu written there; %lu ms translating",
+		x360_log("gl: shaders so far: %lu compiled (%lu ms), %lu read (%lu ms; %lu from the shader pack, %lu of "
+			"them by their GLSL, %lu from game:\\shaders), %lu written there; %lu ms translating",
 			shader_stats.compiled, shader_stats.compile_ms, shader_stats.read, shader_stats.read_ms,
-			shader_stats.read_from_pack, shader_stats.read - shader_stats.read_from_pack, shader_stats.written,
-			shader_stats.translate_ms);
+			shader_stats.read_from_pack, shader_stats.read_by_glsl, shader_stats.read - shader_stats.read_from_pack,
+			shader_stats.written, shader_stats.translate_ms);
 	}
 	frame_first_draw = gl.draws;
 	if (debug.flush_window_every && gl.frame % debug.flush_window_every == 0)

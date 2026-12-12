@@ -116,7 +116,11 @@ jobs:
           cp LICENSE package/Warthog/LICENSE
           cp port/xbox360/README.md package/Warthog/README.md
           find package -type f -exec ls -l {} +
-          python3 tools/xbox360_shader_pack.py count package/Warthog/shader_pack.bin
+          # (with its GLSL index: without it, start-up translates every
+          # shader to find it; the host tests checked the index is this
+          # translator's)
+          python3 tools/xbox360_shader_pack.py count package/Warthog/shader_pack.bin | tee /dev/stderr |
+            grep -q "GLSL index of" || { echo "::error::the shader pack has no GLSL index"; exit 1; }
           for file in $(find package -type f); do
             case "$(basename "$file")" in
               default.xex|LICENSE|README.md|shader_cache.bin|shader_pack.bin) ;;
