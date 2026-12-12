@@ -198,6 +198,14 @@ static void shadow_texture_forget(const void *texture)
 values differ from the ones it has, in runs. A register past the known ones
 is always set, and the known ones grow only from a run that starts within
 them, so they stay one range from 0. */
+/* (a register's 4 words the same, bit for bit: memcmp's answer without its call) */
+static __inline__ BOOL constant_same(const float *a, const float *b)
+{
+	const unsigned long *x = (const unsigned long *)a, *y = (const unsigned long *)b;
+
+	return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
+}
+
 static void shadow_constants(D3DDevice *device, BOOL pixel, UINT first, const float *values, UINT count)
 {
 	float (*known)[4] = pixel ? shadow.pixel_constants : shadow.vertex_constants;
@@ -226,7 +234,7 @@ static void shadow_constants(D3DDevice *device, BOOL pixel, UINT first, const fl
 
 		/* (a run of registers the device already has) */
 		while (index < count && (int)(first + index) < *known_count &&
-			!memcmp(known[first + index], values + index * 4, sizeof(float) * 4))
+			constant_same(known[first + index], values + index * 4))
 		{
 			index++;
 		}
@@ -236,7 +244,7 @@ static void shadow_constants(D3DDevice *device, BOOL pixel, UINT first, const fl
 		/* (then a run that differs, or is not known) */
 		end = start + 1;
 		while (end < count && ((int)(first + end) >= *known_count ||
-			memcmp(known[first + end], values + end * 4, sizeof(float) * 4)))
+			!constant_same(known[first + end], values + end * 4)))
 		{
 			end++;
 		}
