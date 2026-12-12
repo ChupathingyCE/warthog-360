@@ -51,14 +51,12 @@ the first time.
 (x360_frame_counters.h); the calls below are the SDK's inline functions */
 #define IDirect3DDevice9_SetRenderState(d, s, v) shadow_render_state((d), (s), (v))
 #define IDirect3DDevice9_SetSamplerState(d, n, s, v) shadow_sampler_state((d), (n), (s), (v))
-#define IDirect3DDevice9_SetTexture(d, n, t) (X360_COUNT(textures, 1), D3DDevice_SetTexture_Inline((d), (n), (t)))
-#define IDirect3DDevice9_SetVertexShaderConstantF(d, r, p, n) (X360_COUNT(vertex_constants, (n)), \
-	D3DDevice_SetVertexShaderConstantF((d), (r), (p), (n)))
-#define IDirect3DDevice9_SetPixelShaderConstantF(d, r, p, n) (X360_COUNT(pixel_constants, (n)), \
-	D3DDevice_SetPixelShaderConstantF((d), (r), (p), (n)))
-#define IDirect3DDevice9_SetVertexShader(d, v) (X360_COUNT(shaders, 1), D3DDevice_SetVertexShader((d), (v)))
-#define IDirect3DDevice9_SetPixelShader(d, p) (X360_COUNT(shaders, 1), D3DDevice_SetPixelShader((d), (p)))
-#define IDirect3DDevice9_SetVertexDeclaration(d, v) (X360_COUNT(declarations, 1), D3DDevice_SetVertexDeclaration((d), (v)))
+#define IDirect3DDevice9_SetTexture(d, n, t) shadow_texture((d), (n), (t))
+#define IDirect3DDevice9_SetVertexShaderConstantF(d, r, p, n) shadow_vertex_constants((d), (r), (p), (n))
+#define IDirect3DDevice9_SetPixelShaderConstantF(d, r, p, n) shadow_pixel_constants((d), (r), (p), (n))
+#define IDirect3DDevice9_SetVertexShader(d, v) shadow_vertex_shader((d), (v))
+#define IDirect3DDevice9_SetPixelShader(d, p) shadow_pixel_shader((d), (p))
+#define IDirect3DDevice9_SetVertexDeclaration(d, v) shadow_declaration((d), (v))
 
 /* ---------- the device's state, shadowed
 
@@ -67,9 +65,17 @@ apply_sampler), and nearly all of them are what the device has already, the
 last draw's. The SDK's SetRenderState and SetSamplerState each go through a
 call table, so a call that would change nothing is not made. The shadow is
 forgotten at each present (shadow_forget): whatever the device changed on
-its own during a frame is set again in the next one. Textures are not
-shadowed: a texture freed and another made at the same address would look
-the same. */
+its own during a frame is set again in the next one.
+
+The shaders, the vertex declaration, the textures and the shader constants
+are shadowed the same way. A draw used to set its vertex shader, its pixel
+shader, its declaration and the vertex shader bound to that declaration
+every time, and all of a program's constants whenever the program differed
+from the last draw's (a register set to the value it already had included):
+in a 4-player split screen game on Blood Gulch, 3 shader sets and 46
+constant registers a draw. A texture freed and another made at the same
+address would look the same, so a texture is forgotten as its Direct3D
+texture is released (shadow_texture_forget). */
 #define SHADOW_RENDER_STATES (D3DRS_MAX / 4 + 1)
 #define SHADOW_SAMPLER_STATES (D3DSAMP_MAX / 4 + 1)
 #define SHADOW_SAMPLERS 32
@@ -82,6 +88,17 @@ static struct
 	unsigned char sampler_state_known[SHADOW_SAMPLERS][SHADOW_SAMPLER_STATES];
 	D3DVIEWPORT9 viewport;
 	BOOL viewport_known;
+	D3DVertexShader *vertex_shader;
+	D3DPixelShader *pixel_shader;
+	D3DVertexDeclaration *declaration;
+	BOOL vertex_shader_known, pixel_shader_known, declaration_known;
+	D3DBaseTexture *texture[SHADOW_SAMPLERS];
+	unsigned char texture_known[SHADOW_SAMPLERS];
+	/* the constant registers' values the device has: those below the count
+	are known */
+	float vertex_constants[256][4];
+	float pixel_constants[256][4];
+	int vertex_constants_known, pixel_constants_known;
 } shadow;
 
 static void shadow_forget(void)
@@ -117,6 +134,137 @@ static void shadow_sampler_state(D3DDevice *device, DWORD sampler, D3DSAMPLERSTA
 	}
 	X360_COUNT(sampler_states, 1);
 	D3DDevice_SetSamplerState(device, sampler, state, value);
+}
+
+static void shadow_vertex_shader(D3DDevice *device, D3DVertexShader *shader)
+{
+	if (shadow.vertex_shader_known && shadow.vertex_shader == shader)
+		return;
+	shadow.vertex_shader_known = TRUE;
+	shadow.vertex_shader = shader;
+	X360_COUNT(shaders, 1);
+	D3DDevice_SetVertexShader(device, shader);
+}
+
+static void shadow_pixel_shader(D3DDevice *device, D3DPixelShader *shader)
+{
+	if (shadow.pixel_shader_known && shadow.pixel_shader == shader)
+		return;
+	shadow.pixel_shader_known = TRUE;
+	shadow.pixel_shader = shader;
+	X360_COUNT(shaders, 1);
+	D3DDevice_SetPixelShader(device, shader);
+}
+
+static void shadow_declaration(D3DDevice *device, D3DVertexDeclaration *declaration)
+{
+	if (shadow.declaration_known && shadow.declaration == declaration)
+		return;
+	shadow.declaration_known = TRUE;
+	shadow.declaration = declaration;
+	X360_COUNT(declarations, 1);
+	D3DDevice_SetVertexDeclaration(device, declaration);
+}
+
+static void shadow_texture(D3DDevice *device, DWORD sampler, D3DBaseTexture *texture)
+{
+	if (sampler < SHADOW_SAMPLERS)
+	{
+		if (shadow.texture_known[sampler] && shadow.texture[sampler] == texture)
+			return;
+		shadow.texture_known[sampler] = 1;
+		shadow.texture[sampler] = texture;
+	}
+	X360_COUNT(textures, 1);
+	D3DDevice_SetTexture_Inline(device, sampler, texture);
+}
+
+/* a Direct3D texture about to be released: no sampler is known to have it
+(another may be made at its address) */
+static void shadow_texture_forget(const void *texture)
+{
+	int sampler;
+
+	if (!texture)
+		return;
+	for (sampler = 0; sampler < SHADOW_SAMPLERS; sampler++)
+	{
+		if (shadow.texture[sampler] == texture)
+			shadow.texture_known[sampler] = 0;
+	}
+}
+
+/* Constant registers [first, first + count): set on the device where their
+values differ from the ones it has, in runs. A register past the known ones
+is always set, and the known ones grow only from a run that starts within
+them, so they stay one range from 0. */
+static void shadow_constants(D3DDevice *device, BOOL pixel, UINT first, const float *values, UINT count)
+{
+	float (*known)[4] = pixel ? shadow.pixel_constants : shadow.vertex_constants;
+	int *known_count = pixel ? &shadow.pixel_constants_known : &shadow.vertex_constants_known;
+	UINT index = 0;
+
+	if (first + count > 256)
+	{
+		/* (not the layer's: set as asked, and nothing kept) */
+		if (pixel)
+		{
+			X360_COUNT(pixel_constants, count);
+			D3DDevice_SetPixelShaderConstantF(device, first, values, count);
+		}
+		else
+		{
+			X360_COUNT(vertex_constants, count);
+			D3DDevice_SetVertexShaderConstantF(device, first, values, count);
+		}
+		*known_count = 0;
+		return;
+	}
+	while (index < count)
+	{
+		UINT start, end;
+
+		/* (a run of registers the device already has) */
+		while (index < count && (int)(first + index) < *known_count &&
+			!memcmp(known[first + index], values + index * 4, sizeof(float) * 4))
+		{
+			index++;
+		}
+		if (index == count)
+			break;
+		start = index;
+		/* (then a run that differs, or is not known) */
+		end = start + 1;
+		while (end < count && ((int)(first + end) >= *known_count ||
+			memcmp(known[first + end], values + end * 4, sizeof(float) * 4)))
+		{
+			end++;
+		}
+		if (pixel)
+		{
+			X360_COUNT(pixel_constants, end - start);
+			D3DDevice_SetPixelShaderConstantF(device, first + start, values + start * 4, end - start);
+		}
+		else
+		{
+			X360_COUNT(vertex_constants, end - start);
+			D3DDevice_SetVertexShaderConstantF(device, first + start, values + start * 4, end - start);
+		}
+		memcpy(known[first + start], values + start * 4, sizeof(float) * 4 * (end - start));
+		if ((int)(first + start) <= *known_count && (int)(first + end) > *known_count)
+			*known_count = (int)(first + end);
+		index = end;
+	}
+}
+
+static void shadow_vertex_constants(D3DDevice *device, UINT first, const float *values, UINT count)
+{
+	shadow_constants(device, FALSE, first, values, count);
+}
+
+static void shadow_pixel_constants(D3DDevice *device, UINT first, const float *values, UINT count)
+{
+	shadow_constants(device, TRUE, first, values, count);
 }
 
 static void shadow_viewport(D3DDevice *device, const D3DVIEWPORT9 *viewport)
@@ -1311,6 +1459,7 @@ static void texture_release(struct texture *texture)
 		x360_phys_account(texture->phys_kind, -(long)texture->phys);
 	texture->phys = 0;
 	texture->phys_kind = X360_PHYS_TEXTURE;
+	shadow_texture_forget(texture->d3d);
 	if (texture->d3d)
 		IDirect3DResource9_Release((D3DResource *)texture->d3d);
 	if (texture->surface)
@@ -1773,6 +1922,7 @@ static BOOL texture_surface(struct texture *texture)
 		if (texture->phys)
 			x360_phys_account(texture->phys_kind, -(long)texture->phys);
 		texture->phys = 0;
+		shadow_texture_forget(texture->d3d);
 		if (texture->d3d)
 			IDirect3DResource9_Release((D3DResource *)texture->d3d);
 		texture->d3d = NULL;
@@ -2792,7 +2942,8 @@ static BOOL prepare_draw(struct program **program_out, struct shader **vertex_ou
 			IDirect3DDevice9_SetTexture(gl.device, (DWORD)uniform->sampler_register, NULL);
 	}
 	apply_render_state();
-	IDirect3DDevice9_SetVertexShader(gl.device, vertex->vertex);
+	/* (the vertex shader is set with the vertices, setup_vertices: the one
+	bound to their declaration) */
 	IDirect3DDevice9_SetPixelShader(gl.device, debug.green && gl.green_pixel ? gl.green_pixel : fragment->pixel);
 	if (debug.simple_world && vertex->inputs == 0x19f && gl.simple_vertex && gl.green_pixel)
 	{
@@ -3185,15 +3336,16 @@ static BOOL setup_vertices(struct shader *vertex, unsigned long vertex_start, un
 		D3DVertexDeclaration *declaration = declaration_get(elements, element_count);
 
 		IDirect3DDevice9_SetVertexDeclaration(gl.device, declaration);
-		/* the vertex shader as bound to these vertices (vertex_shader_bound) */
+		/* the vertex shader as bound to these vertices (vertex_shader_bound),
+		else as it is */
 		if (draw_logged())
 			x360_log("gl:     shader %p bound %d", (void *)vertex->vertex, (int)D3DVertexShader_IsBound(vertex->vertex));
-		if (declaration && !(debug.simple_world && vertex->inputs == 0x19f))
+		if (!(debug.simple_world && vertex->inputs == 0x19f && gl.simple_vertex && gl.green_pixel))
 		{
-			D3DVertexShader *bound = vertex_shader_bound(vertex, declaration, strides, stream_count);
+			D3DVertexShader *bound = declaration ? vertex_shader_bound(vertex, declaration, strides, stream_count) :
+				NULL;
 
-			if (bound)
-				IDirect3DDevice9_SetVertexShader(gl.device, bound);
+			IDirect3DDevice9_SetVertexShader(gl.device, bound ? bound : vertex->vertex);
 		}
 	}
 	return TRUE;
