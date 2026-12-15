@@ -13,6 +13,12 @@ shipped shaders behind fails here instead of on the console, where each
 missing shader is a compile in the middle of a draw (about 230 ms). Make
 the cache again then.
 
+Each translated shader must also be free of the integer operations the
+console's compiler has no instructions for (integer_construct): one left
+in fails to compile there (error X3618, "integer expression does not
+evaluate to a constant") unless the compiler could fold it away, so it
+fails here whether or not that shader happened to compile.
+
 	shader_cache_test FOLDER [PACK]
 	shader_cache_test --names FOLDER
 	shader_cache_test --index FOLDER
@@ -93,6 +99,24 @@ struct glsl_entry
 	int vertex;
 };
 
+/* the first integer operation shader model 3 has no instructions for
+in a translated shader (x360_glsl.c rewrites the game's), or NULL */
+static const char *integer_construct(const char *hlsl)
+{
+	static const char *const constructs[] =
+	{
+		" & ", " | ", " ^ ", "<<", ">>", "floatBitsTo", "uintBitsTo", "intBitsTo", "textureSize", "texelFetch",
+	};
+	size_t index;
+
+	for (index = 0; index < sizeof(constructs) / sizeof(constructs[0]); index++)
+	{
+		if (strstr(hlsl, constructs[index]))
+			return constructs[index];
+	}
+	return NULL;
+}
+
 static int glsl_entry_order(const void *a, const void *b)
 {
 	const struct glsl_entry *left = a, *right = b;
@@ -107,7 +131,7 @@ int main(int argc, char **argv)
 	char path[1024];
 	unsigned char *list, *pack = NULL;
 	long size, at = 8, pack_size = 0, pack_count = 0;
-	unsigned long texts = 0, found = 0, missing = 0, glsl_found = 0, glsl_missing = 0;
+	unsigned long texts = 0, found = 0, missing = 0, glsl_found = 0, glsl_missing = 0, integer = 0;
 	int names = argc == 3 && !strcmp(argv[1], "--names");
 	int index = argc == 3 && !strcmp(argv[1], "--index");
 	const char *folder = names || index ? argv[2] : argv[1];
@@ -184,6 +208,15 @@ int main(int argc, char **argv)
 			if (!hlsl)
 				continue;
 			key = x360_shader_key(hlsl, type == GL_VERTEX_SHADER);
+			if (!names && !index && integer_construct(hlsl))
+			{
+				if (integer < 10)
+					fprintf(stderr, "%s: %s shader %08lx%08lx has \"%s\", which the console's compiler "
+						"cannot compile: x360_glsl.c must rewrite it\n", argv[0],
+						type == GL_VERTEX_SHADER ? "vertex" : "fragment", (unsigned long)(key >> 32),
+						(unsigned long)(key & 0xFFFFFFFFUL), integer_construct(hlsl));
+				integer++;
+			}
 			free(hlsl);
 			if (index)
 			{
@@ -299,6 +332,11 @@ int main(int argc, char **argv)
 	}
 	else
 		printf("%s: %lu of the list's %lu shaders have their compiled file\n", argv[0], found, texts);
+	if (integer)
+	{
+		fprintf(stderr, "%s: %lu of the list's shaders keep integer operations\n", argv[0], integer);
+		return 1;
+	}
 	if (missing)
 	{
 		fprintf(stderr, "%s: %lu shaders would be compiled on the console: make the cache again "
