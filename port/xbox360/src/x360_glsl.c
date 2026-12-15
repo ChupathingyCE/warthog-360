@@ -21,7 +21,12 @@ in and out declarations, then functions. That is translated as text:
   declaration's D3DCOLOR, x360_gl.c and d3d8_x360.c) and unpack_normpacked3
   takes the 11:11:10 fields from them with float arithmetic;
 - nv2a_finite (the game's xgpu.h), which tests a float's bits, becomes an
-  isnan select.
+  isnan select;
+- a register combiner's mux on r0.a's low bit (nv2a_psh.c's
+  "(int(r0.a * 255.0 + 0.5) & 1) != 0") becomes the same test in float
+  arithmetic: the console's microcode compiler has no integer AND
+  (error X3618, "integer expression does not evaluate to a constant") and
+  refused every shader whose mux reached its color (the a10 cryo tubes').
 */
 
 #include <ctype.h>
@@ -302,6 +307,47 @@ static void translate_body(struct text *out, const char *body, int vertex)
 	(void)vertex;
 }
 
+/* ---------- integer bit tests, in float arithmetic */
+
+/* "(int(E) & 1) != 0" as "(frac(floor(abs(E)) * 0.5) >= 0.25)": int()
+drops the fraction, and the low bit of what is left is that of
+floor(abs(E)) (the console's compiler folds integer operations only on
+constants). Written in place, not as a helper in the prelude, so that a
+shader without the test keeps its text, and its key in the shader pack */
+static char *rewrite_bit_tests(const char *body)
+{
+	struct text out = { 0 };
+	const char *cursor = body;
+
+	while (*cursor)
+	{
+		if (!strncmp(cursor, "(int(", 5))
+		{
+			const char *at = cursor + 5;
+			int depth = 1;
+
+			for (; *at && depth; at++)
+			{
+				if (*at == '(')
+					depth++;
+				else if (*at == ')')
+					depth--;
+			}
+			if (!depth && !strncmp(at, " & 1) != 0", 10))
+			{
+				text_append(&out, "(frac(floor(abs(");
+				text_append_length(&out, cursor + 5, (size_t)(at - 1 - (cursor + 5)));
+				text_append(&out, ")) * 0.5) >= 0.25)");
+				cursor = at + 10;
+				continue;
+			}
+		}
+		text_append_length(&out, cursor, 1);
+		cursor++;
+	}
+	return out.buffer;
+}
+
 /* ---------- declarations: read from the top of the source */
 
 /* parses a global declaration line, "[layout(location = n)] storage type
@@ -486,7 +532,12 @@ char *x360_glsl_to_hlsl(const char *source, int vertex)
 		text_append_length(&body, "\n", 1);
 	}
 	if (body.buffer)
-		translate_body(&out, body.buffer, vertex);
+	{
+		char *rewritten = rewrite_bit_tests(body.buffer);
+
+		translate_body(&out, rewritten ? rewritten : body.buffer, vertex);
+		free(rewritten);
+	}
 	free(body.buffer);
 
 	/* HLSL's main around GLSL's */

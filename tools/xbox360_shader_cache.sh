@@ -45,6 +45,18 @@
 #             keeps its own cache, and the chains are joined after each pass
 # --passes    the most passes over the maps (default 2): another pass runs
 #             only while the last one found new shaders
+# --plain     runs without the bot, "map:seconds" space-separated (default
+#             "a10:2700"): the cutscenes the bot walks past or skips, played
+#             through for their shaders (a10's cryo bay: two shaders no other
+#             run drew, warthog-360 #133). Each goes in the first pass, before
+#             the maps
+#
+# Every shader the runs ask for must compile: one the console's compiler
+# refuses ("gl: a ... shader did not compile", its HLSL kept in the run's
+# glsl folder) is a shader the console never draws, so the script fails
+# (after the pack is made, for the logs). x360_glsl.c is where such a shader
+# is fixed, and tests/shader_cache_test.c checks the list for the integer
+# operations the compiler has no instructions for.
 #
 # A run is Xenia on a software GPU: a few minutes a map. Run it in the
 # background and check --logs/coverage.txt. The cache is keyed by the HLSL
@@ -70,6 +82,7 @@ seconds=60
 jobs=2
 passes=2
 variants="default per_pixel"
+plain="a10:2700"
 campaign="a10 a30 a50 b30 b40 c10 c20 c40 d20 d40"
 multiplayer="beavercreek bloodgulch boardingaction carousel chillout damnation hangemhigh longest prisoner putput ratrace sidewinder wizard"
 maps="$multiplayer $campaign"
@@ -87,12 +100,14 @@ while [ $# -gt 0 ]; do
 		--seconds) seconds=$2; shift 2 ;;
 		--jobs) jobs=$2; shift 2 ;;
 		--passes) passes=$2; shift 2 ;;
+		--plain) plain=$2; shift 2 ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
 if [ -z "$host" ] || [ -z "$xenia" ] || [ -z "$maps_root" ]; then
 	echo "usage: $0 --host HOST --xenia PATH --maps-root SCRIPT [--xex FILE] [--out DIR] [--logs DIR]" \
-		"[--maps 'a10 bloodgulch'] [--variants 'default per_pixel'] [--seconds N] [--jobs N] [--passes N]" >&2
+		"[--maps 'a10 bloodgulch'] [--variants 'default per_pixel'] [--seconds N] [--jobs N] [--passes N]" \
+		"[--plain 'a10:2700']" >&2
 	exit 2
 fi
 if [ ! -f "$xex" ]; then
@@ -103,7 +118,7 @@ fi
 # a variant's [display] settings, after the generator's own
 variant_settings() {
 	case "$1" in
-		default) ;;
+		default|plain) ;;
 		per_pixel) printf 'per_pixel_lighting = true\n' ;;
 		*) echo "$0: unknown variant $1" >&2; return 2 ;;
 	esac
@@ -138,21 +153,30 @@ coverage="$logs/coverage.txt"
 
 # one chain: its runs one after another, each boot given the chain's cache
 # so far (its folder and its list), so a chain compiles each shader once
-# (the chain's number, then its "map:variant" runs)
+# (the chain's number, then its "map:variant" runs, "map:plain:seconds" for
+# a run without the bot)
 chain() {
-	local number=$1 cache="$logs/chain$1" run map variant status made drawn note
+	local number=$1 cache="$logs/chain$1" run map variant status made drawn note refused run_seconds
 	local put=()
 	shift
 	for item in "$@"; do
 		map=${item%%:*}
 		variant=${item#*:}
+		run_seconds=$seconds
+		if [ "${variant%%:*}" = plain ]; then
+			run_seconds=${variant#plain:}
+			variant=plain
+		fi
 		run="$logs/pass$pass/$map-$variant"
 		rm -rf "$run.put"
 		mkdir -p "$run.put"
 		{
 			printf '[display]\nprepare_shaders = true\n'
 			variant_settings "$variant"
-			printf '[debug]\ndraw_every_shader = true\ntest_input = "bot:%d"\n' "$((pass * 10 + number))"
+			printf '[debug]\ndraw_every_shader = true\n'
+			if [ "$variant" != plain ]; then
+				printf 'test_input = "bot:%d"\n' "$((pass * 10 + number))"
+			fi
 		} > "$run.put/config.toml"
 		python3 tools/xbox360_shader_pack.py pack "$cache/shaders" "$run.put/shader_pack.bin" > /dev/null
 		put=(--put "$run.put/config.toml" --put "$run.put/shader_pack.bin")
@@ -162,10 +186,11 @@ chain() {
 		fi
 		status=0
 		tools/xenia_smoke_remote.sh --host "$host" --xenia "$xenia" --maps-root "$maps_root" --xex "$xex" \
-			--logs "$run" --map "$(map_path "$map")" --seconds "$seconds" --shots-every 0 --timeout 2400 \
+			--logs "$run" --map "$(map_path "$map")" --seconds "$run_seconds" --shots-every 0 --timeout 2400 \
 			"${put[@]}" > "$run.out" 2>&1 || status=$?
 		rm -rf "$run.put"
 		made=0
+		refused=0
 		for phase in menu map; do
 			if [ -d "$run/$phase/shaders" ]; then
 				cp "$run/$phase/shaders"/*.vsh "$run/$phase/shaders"/*.psh "$cache/shaders/" 2> /dev/null || true
@@ -174,6 +199,7 @@ chain() {
 				cp "$run/$phase/shader_cache.bin" "$cache/shader_cache.bin"
 			fi
 			made=$((made + $(lines "(not in the shader pack)" "$run/$phase/port.txt")))
+			refused=$((refused + $(lines "shader did not compile" "$run/$phase/port.txt")))
 		done
 		note=
 		drawn=$(lines "drawn through every shader" "$run/map/port.txt")
@@ -181,7 +207,11 @@ chain() {
 			note="$note; not drawn through every shader (not a --x360-shader-cache-build XEX, or the map never loaded)"
 		fi
 		# (a shader D3DX refuses is the translator's to fix, and is no file
-		# to ship; the run's other shaders count)
+		# to ship; the run's other shaders count, and the script fails at
+		# the end)
+		if [ "$refused" != 0 ]; then
+			note="$note; $refused did not compile (their HLSL in $run/*/glsl)"
+		fi
 		if [ "$status" != 0 ]; then
 			note="$note; $(grep -h "FAIL" "$run/summary.txt" 2> /dev/null | tr '\n' ' ' | cut -c1-200)"
 		fi
@@ -199,6 +229,12 @@ for map in $maps; do
 		items+=("$map:$variant")
 	done
 done
+# (the long runs first, beside the others)
+first_items=()
+for run in $plain; do
+	first_items+=("${run%%:*}:plain:${run#*:}")
+done
+first_items+=("${items[@]}")
 pass=1
 while [ "$pass" -le "$passes" ]; do
 	before=$(shader_count "$out")
@@ -206,10 +242,14 @@ while [ "$pass" -le "$passes" ]; do
 	# (the runs dealt to the chains in turn; every chain starts from the
 	# cache so far)
 	pids=()
+	pass_items=("${items[@]}")
+	if [ "$pass" = 1 ]; then
+		pass_items=("${first_items[@]}")
+	fi
 	for ((number = 1; number <= jobs; number++)); do
 		chain_items=()
-		for ((index = number - 1; index < ${#items[@]}; index += jobs)); do
-			chain_items+=("${items[$index]}")
+		for ((index = number - 1; index < ${#pass_items[@]}; index += jobs)); do
+			chain_items+=("${pass_items[$index]}")
 		done
 		[ ${#chain_items[@]} -gt 0 ] || continue
 		rm -rf "$logs/chain$number"
@@ -291,7 +331,12 @@ echo "shader cache in $out: $(ls "$out" | grep -c '\.vsh$') vertex and $(ls "$ou
 	"shaders (was $before_all), $(du -sk "$out" | cut -f1) KB$(
 	[ -f "$out/shader_cache.bin" ] && echo "; shader_cache.bin: $(python3 tools/xbox360_shader_list.py count "$out/shader_cache.bin")")" |
 	tee -a "$coverage"
-if grep -q "not drawn\|FAIL: [^s]" "$coverage"; then
+if grep -q "did not compile" "$coverage"; then
+	echo "some shaders did not compile, and the console would never draw them: see $coverage" \
+		"(their HLSL in each run's glsl folder; fix them in port/xbox360/src/x360_glsl.c)" >&2
+	exit 1
+fi
+if grep -q "not drawn\|FAIL" "$coverage"; then
 	echo "some runs did not finish: see $coverage" >&2
 	exit 1
 fi

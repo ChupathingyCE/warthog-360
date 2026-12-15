@@ -39,7 +39,7 @@ change to x360_glsl.c changes it, comments too, and the host check
 is made again (port/xbox360/shaders/glsl_index.txt), so a shader pack made
 with another translator is never taken at its word: the console translates
 each shader to find it, as before. */
-#define X360_GLSL_TRANSLATOR "8a8d2c0fdbe3a18a"
+#define X360_GLSL_TRANSLATOR "0519e3d7a2291efa"
 
 /* what the shader pack's GLSL index must have been made for: this cache
 version (the XDK in it) and this translator */
