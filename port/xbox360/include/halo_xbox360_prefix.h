@@ -45,6 +45,13 @@ void console_debug_tools_unavailable(char const *name);
 
 /* ---------- pointers inside Xbox data */
 
+/* The window's heap half is 96 MB (Xbox addresses 0x7A000000 up to the
+contiguous memory at 0x80000000), not 128: the game's heap peaks near 60 MB
+on the Pillar of Autumn and 45 MB in a 32-player game, and the 32 MB it
+gives back go to the GL layer's textures. A heap that runs out says so and
+stops the game (port/linux/src/xbox_heap.c, in the game). */
+#define HALO_CONSOLE_WINDOW_LOW 0x7A000000U
+
 #include "cseries/xbox_address.h"
 
 /* ---------- the C runtime
