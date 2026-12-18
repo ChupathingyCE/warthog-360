@@ -30,6 +30,8 @@ Shaders are compiled on the console by the SDK's compiler, about 70 to 230 ms ea
 
 Every build logs a frame's counts and times every 10 seconds (`src/x360_frame_counters.c`): the frame rate, the time in the game, the renderer and the present, the free memory, and what a frame sets on the device and copies for the GPU.
 
+Every map load logs its steps as `map load:` lines in `port.txt` (the game's `HALO_CONSOLE_LOAD_TIMING`, `port/console/game/map_load_timing.c`): whether the map was in a cache file already, its copy into one (the drive's reads and writes, and the unpacking), the scenario's load, the game's start, the time to the first frame, and the texture and sound reads in the first 10 seconds of play. A map copied into its cache file is read ahead and written behind on threads of their own, so the drive works while the map is unpacked (`HALO_CONSOLE_COPY_OVERLAP`), and a new map goes over the cache file used longest ago (`HALO_CONSOLE_CACHE_FILES_BY_USE`).
+
 ## Requirements
 
 - [OXDK](https://github.com/MrMilenko/OXDK)'s Xbox 360 tools, its `xbox360` folder: `~/OXDK/xbox360` (`--oxdk360 DIR`; an old OXDK360 checkout in `~/OXDK360` is found too), with `tools/cxex` built.
