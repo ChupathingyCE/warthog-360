@@ -90,6 +90,17 @@ unsigned long halo_keyboard_actions(short controller_index)
 	return 0;
 }
 
+/* (the number keys and the in-game menus' keys: no keyboard) */
+unsigned long halo_keyboard_number_keys(void)
+{
+	return 0;
+}
+
+unsigned long halo_keyboard_game_menu_keys(void)
+{
+	return 0;
+}
+
 /* text chat (the game's port/linux/game/chat.c, Delta Peer's client part):
 no keyboard types a line, so the console hears the lines and says the
 controller's quick lines (D-pad up and down), and no escape closes it */
