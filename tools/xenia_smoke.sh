@@ -169,15 +169,36 @@ fi
 # test preloads into Xenia opens such files under the test's folder for
 # reading too, as Windows would. It needs a C compiler on the machine; the
 # test says so when there is none.
+#
+# The same library puts right where the game's UDP datagrams go. Xenia's
+# XSocket::SendTo (kernel/xsocket.cc, at least to 838850f) copies the
+# guest's big-endian address and port into the host's sockaddr_in as numbers,
+# so on a little-endian host every datagram goes to the address and port with
+# their bytes reversed: a search for 127.77.0.2:5150 goes to 2.0.77.127:7700.
+# The library swaps them back, and refuses any datagram for an address off
+# this machine (outside 127.0.0.0/8), so a test never sends to the network.
+# Two more of Xenia's socket calls are put right for a game that joins
+# another: XSocket::Bind turns port 0 (any free port) into 10000, so the
+# second socket bound that way fails (the library asks the host for any
+# port again), and a non-blocking connect's EINPROGRESS reaches the game as
+# error 115, where the console says WSAEWOULDBLOCK (Xenia passes EAGAIN on
+# as that, so the library says EAGAIN). And NetDll_select hands the host
+# the guest's first argument, which Winsock ignores (the game gives 1), so
+# the host looked at its file 0 alone and a connection was never ready: the
+# library has the host look at every file the sets can hold.
 shim="$out/shim/xenia_rdwr.so"
 mkdir -p "$out/shim"
 cat > "$out/shim/xenia_rdwr.c" <<'EOF'
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 
 /* open(): a file under XENIA_RDWR_ROOT opened write-only is opened for
 reading too */
@@ -224,6 +245,75 @@ int open64(const char *path, int flags, ...)
 	if (!real_open64)
 		real_open64 = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open64");
 	return real_open64(path, adjust(path, flags), mode);
+}
+
+/* sendto(): the address and port Xenia reversed put back; none off this
+machine */
+ssize_t sendto(int socket, const void *buffer, size_t length, int flags,
+	const struct sockaddr *address, socklen_t address_length)
+{
+	static ssize_t (*real_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+	struct sockaddr_in to;
+
+	if (!real_sendto)
+		real_sendto = (ssize_t (*)(int, const void *, size_t, int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "sendto");
+	if (address && address->sa_family == AF_INET && address_length >= sizeof(to))
+	{
+		memcpy(&to, address, sizeof(to));
+		to.sin_addr.s_addr = __builtin_bswap32(to.sin_addr.s_addr);
+		to.sin_port = __builtin_bswap16(to.sin_port);
+		if ((ntohl(to.sin_addr.s_addr) >> 24) != 127)
+		{
+			errno = ENETUNREACH;
+			return -1;
+		}
+		return real_sendto(socket, buffer, length, flags, (const struct sockaddr *)&to, sizeof(to));
+	}
+	return real_sendto(socket, buffer, length, flags, address, address_length);
+}
+
+/* bind(): Xenia's 10000 for port 0 back to 0 */
+int bind(int socket, const struct sockaddr *address, socklen_t address_length)
+{
+	static int (*real_bind)(int, const struct sockaddr *, socklen_t);
+	struct sockaddr_in at;
+
+	if (!real_bind)
+		real_bind = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "bind");
+	if (address && address->sa_family == AF_INET && address_length >= sizeof(at) &&
+		((const struct sockaddr_in *)address)->sin_port == htons(10000))
+	{
+		memcpy(&at, address, sizeof(at));
+		at.sin_port = 0;
+		return real_bind(socket, (const struct sockaddr *)&at, sizeof(at));
+	}
+	return real_bind(socket, address, address_length);
+}
+
+/* connect(): a connection under way is EAGAIN, which Xenia passes on as
+WSAEWOULDBLOCK */
+int connect(int socket, const struct sockaddr *address, socklen_t address_length)
+{
+	static int (*real_connect)(int, const struct sockaddr *, socklen_t);
+	int result;
+
+	if (!real_connect)
+		real_connect = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+	result = real_connect(socket, address, address_length);
+	if (result < 0 && errno == EINPROGRESS)
+		errno = EAGAIN;
+	return result;
+}
+
+/* select(): every file the sets hold, whatever the count given */
+int select(int count, fd_set *read, fd_set *write, fd_set *failed, struct timeval *timeout)
+{
+	static int (*real_select)(int, fd_set *, fd_set *, fd_set *, struct timeval *);
+
+	if (!real_select)
+		real_select = (int (*)(int, fd_set *, fd_set *, fd_set *, struct timeval *))dlsym(RTLD_NEXT, "select");
+	(void)count;
+	return real_select(FD_SETSIZE, read, write, failed, timeout);
 }
 EOF
 if ! cc -shared -fPIC -O2 -o "$shim" "$out/shim/xenia_rdwr.c" -ldl 2> "$out/shim/cc.log"; then
