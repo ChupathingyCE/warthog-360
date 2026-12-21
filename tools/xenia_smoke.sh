@@ -185,7 +185,11 @@ fi
 # as that, so the library says EAGAIN). And NetDll_select hands the host
 # the guest's first argument, which Winsock ignores (the game gives 1), so
 # the host looked at its file 0 alone and a connection was never ready: the
-# library has the host look at every file the sets can hold.
+# library has the host look at every file the sets can hold. Last, the
+# other way: XSocket::RecvFrom hands the guest the sender's port in the
+# host's byte order, so every datagram seemed to come from a port no game
+# used ("datagram received from unknown address"): the library gives Xenia
+# the port with its bytes swapped, which Xenia's copy swaps back.
 shim="$out/shim/xenia_rdwr.so"
 mkdir -p "$out/shim"
 cat > "$out/shim/xenia_rdwr.c" <<'EOF'
@@ -302,6 +306,26 @@ int connect(int socket, const struct sockaddr *address, socklen_t address_length
 	result = real_connect(socket, address, address_length);
 	if (result < 0 && errno == EINPROGRESS)
 		errno = EAGAIN;
+	return result;
+}
+
+/* recvfrom(): the sender's port as Xenia's copy to the guest wants it */
+ssize_t recvfrom(int socket, void *buffer, size_t length, int flags, struct sockaddr *address,
+	socklen_t *address_length)
+{
+	static ssize_t (*real_recvfrom)(int, void *, size_t, int, struct sockaddr *, socklen_t *);
+	ssize_t result;
+
+	if (!real_recvfrom)
+		real_recvfrom = (ssize_t (*)(int, void *, size_t, int, struct sockaddr *, socklen_t *))dlsym(RTLD_NEXT, "recvfrom");
+	result = real_recvfrom(socket, buffer, length, flags, address, address_length);
+	if (result >= 0 && address && address_length && *address_length >= sizeof(struct sockaddr_in) &&
+		address->sa_family == AF_INET)
+	{
+		struct sockaddr_in *from = (struct sockaddr_in *)address;
+
+		from->sin_port = __builtin_bswap16(from->sin_port);
+	}
 	return result;
 }
 
