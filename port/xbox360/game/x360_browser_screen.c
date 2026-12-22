@@ -779,6 +779,8 @@ void browser_screen_render(
 		/* (why a fetch failed is debug.txt's: src/x360_online.c) */
 		char const *words =
 			state == X360_GAME_LIST_OFF ? "Internet play is off." :
+			state == X360_GAME_LIST_FAILED && x360_game_list_identity_refused() ?
+				"The game list's site could not be verified on this network." :
 			state == X360_GAME_LIST_FAILED ? "Could not reach the game list. Check your network settings." :
 			state == X360_GAME_LIST_FETCHING || !list ? "Getting the game list..." :
 			browser_list_filter() == 2 ? "No co-op games right now." :

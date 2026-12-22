@@ -83,6 +83,9 @@ enum
 	GAME_LIST_ERROR_TIMEOUT,
 	GAME_LIST_ERROR_TOO_LARGE,
 	GAME_LIST_ERROR_HTTP,
+	/* the site's key or name was not the one expected: no list, over HTTPS
+	or plain HTTP */
+	GAME_LIST_ERROR_IDENTITY,
 	NUMBER_OF_GAME_LIST_ERRORS
 };
 
@@ -177,8 +180,10 @@ void x360_game_list_request(void);
 /* the main thread's: the last list that came (NULL before one came; kept
 while a refresh fails), and how many have come */
 const struct game_list *x360_game_list_get(int *lists);
-/* the latest request's state (X360_GAME_LIST_...), and its error's words */
+/* the latest request's state (X360_GAME_LIST_...), and its error's words;
+and whether it failed because the site could not be told to be ours */
 int x360_game_list_state(void);
 const char *x360_game_list_error(void);
+int x360_game_list_identity_refused(void);
 
 #endif

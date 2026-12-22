@@ -35,6 +35,7 @@ static const char *const error_strings[NUMBER_OF_GAME_LIST_ERRORS] =
 	"timed out",
 	"the response is too large",
 	"the server refused",
+	"the site's key or name was not the one expected",
 };
 
 const char *game_list_error_string(int error)
