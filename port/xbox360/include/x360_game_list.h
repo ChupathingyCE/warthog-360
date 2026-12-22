@@ -111,6 +111,9 @@ struct game_list_game
 	short players;
 	short maximum_players;
 	unsigned short version;
+	/* 1 when its host speaks Delta (the line's protocol field, "delta"): the
+	screen lists such a game whatever network version it announces */
+	unsigned char delta;
 };
 
 struct game_list
@@ -153,11 +156,16 @@ const char *game_list_state_name(const char *state);
 /* whether a game is network co-op (its gametype "Co-op", or no engine on a
 campaign level) */
 int game_list_is_coop(const struct game_list_game *game);
+/* the most players a network co-op game has: one with as many is full */
+#define GAME_LIST_COOP_MOST_PLAYERS 4
 /* the games in the screen's order (most players first, then by name), as
 indices into list->games in order; their count. filter is the game lists'
 (port/linux/src/browser.h's BROWSER_LIST_FILTER_*): 0 every game, 1 the
-multiplayer games, 2 the co-op games */
-int game_list_order(const struct game_list *list, unsigned char *order, int filter);
+multiplayer games, 2 the co-op games. Co-op games with
+GAME_LIST_COOP_MOST_PLAYERS players or more are left out, and those
+joinable says no to (NULL: none), the games this build cannot join */
+int game_list_order(const struct game_list *list, unsigned char *order, int filter,
+	int (*joinable)(const struct game_list_game *game));
 
 /* ---------- the console (src/x360_online.c) */
 
