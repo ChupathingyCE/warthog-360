@@ -166,7 +166,9 @@ enum
 	X360_GAME_LIST_NONE,
 	X360_GAME_LIST_FETCHING,
 	X360_GAME_LIST_READY,
-	X360_GAME_LIST_FAILED
+	X360_GAME_LIST_FAILED,
+	/* not fetched: network.online is off in config.toml */
+	X360_GAME_LIST_OFF
 };
 
 /* the list asked for again, on the fetch's thread (not while one runs);
