@@ -21,7 +21,7 @@
 # --put       a file or folder here put in the game's folder there
 #             (config.toml, gl.txt, shaders); may be given more than once
 # Anything else goes to xenia_smoke.sh (--map, --seconds, --menu-seconds,
-# --timeout, --xenia-arg, --shots-every, --init-line).
+# --timeout, --xenia-arg, --shots-every, --init-line, --map-again).
 #
 # Paths on the host may start with ~/, which the host expands.
 set -euo pipefail
@@ -46,6 +46,7 @@ while [ $# -gt 0 ]; do
 		--keep) keep=1; shift ;;
 		--put) puts+=("$2"); shift 2 ;;
 		--map|--seconds|--menu-seconds|--timeout|--xenia-arg|--shots-every|--init-line) pass+=("$1" "$2"); shift 2 ;;
+		--map-again) pass+=("$1"); shift ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done

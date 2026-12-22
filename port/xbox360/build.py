@@ -264,6 +264,9 @@ HTTPS_PLATFORM_SOURCES = {"delta.c", "delta_peer_game.c"}
 # (x360_https.c) and the game list (x360_online.c, which sizes its thread
 # by delta.h's DELTA_REFRESH_STACK_SIZE)
 HTTPS_CONSOLE_SOURCES = {"x360_https.c", "x360_online.c"}
+# the console's copies of the maps' swapped tags (x360_map_swap_cache.c),
+# which see the game's port/console/include for what the game hands over
+MAP_CACHE_CONSOLE_SOURCES = {"x360_map_swap_cache.c"}
 
 # what the XEX links: XAM and the kernel come in as imports through xapilib
 # and xboxkrnl
@@ -685,10 +688,16 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
     # functions: files, and the audio stream x360_audio.c plays)
     https_console_cflags = " ".join([console_cflags, f"-iquote {_quote(game / CONSOLE_DIR / 'https')}",
                                      f"-iquote {_quote(game / LINUX_DIR / 'include')}"])
+    # (the swapped map copies: the game's port/console/include/map_swap_cache.h)
+    map_cache_console_cflags = " ".join([console_cflags, f"-iquote {_quote(game / CONSOLE_DIR / 'include')}"])
     for source in sorted((PORT_DIR / "src").glob("*.c")):
         if source.name.startswith("x360_") or source.name in CONSOLE_SDK_SOURCES:
-            add_object(source, https_console_cflags if source.name in HTTPS_CONSOLE_SOURCES else console_cflags,
-                       [stamp])
+            cflags = console_cflags
+            if source.name in HTTPS_CONSOLE_SOURCES:
+                cflags = https_console_cflags
+            elif source.name in MAP_CACHE_CONSOLE_SOURCES:
+                cflags = map_cache_console_cflags
+            add_object(source, cflags, [stamp])
         else:
             add_object(source, platform_cflags, [*implicit_common, platform_semantics_header])
     embedded = gen_dir / "hud_hires_assets.c"

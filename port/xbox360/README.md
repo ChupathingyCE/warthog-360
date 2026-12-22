@@ -98,6 +98,7 @@ Settings for testing the renderers, in `game:\config.toml`:
 | `console.native_in_place` | The native renderer reads the map's vertices where they are. `false` copies them each frame instead, to compare when models look broken. On by default. |
 | `console.visibility_test_runs` | Draws the lens flares' visibility tests as one run. The picture is the same. `false` draws each one in full, to compare. On by default. |
 | `console.widget_pool_log` | `true` logs each new high in the menus' widget memory. For development. |
+| `console.map_swap_cache` | `true` keeps each map's tags and structure BSPs, as the game swapped them to the console's byte order, in `game:\cache\maps\<map>\` the first time the map loads, and reads them there on later loads instead of swapping again (`src/x360_map_swap_cache.c`, the game's `port/console/include/map_swap_cache.h`). A copy is used only when it matches the map's header, its file's size and time, the swap code's version and its own hash; otherwise the map loads as before. Nothing is kept when the drive would have under 32 MB left. Off by default. |
 | `console.picture_frame` | For comparing the renderers: saves the picture of this frame number beside the game. `0` (the default) saves none. |
 
 ## Tag swap tables
