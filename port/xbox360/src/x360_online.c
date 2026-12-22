@@ -11,8 +11,9 @@ waits on them:
    sends to the console's address), read back.
 4. HTTP: GET /v1/console/games?coop=1&packs=1 over HTTPS from
    stats.chupathingy.org (x360_https.c, the site's key pinned), or, when
-   that fails, over plain HTTP/1.0 from warthog.milenko.org, as the original
-   Xbox asks for it, parsed; the list is the Multiplayer menu's ONLINE GAMES
+   the site is not reached that way, over plain HTTP/1.0 from
+   warthog.milenko.org, as the original Xbox asks for it, parsed (a key or
+   a name refused ends the fetch: no list is taken); the list is the Multiplayer menu's ONLINE GAMES
    (game/x360_browser_screen.c).
 
 With network.online off in config.toml the list and the signed table are
@@ -305,7 +306,8 @@ static int udp_echo(DWORD *milliseconds, const char **failure)
 
 /* the list over HTTPS from the site (its key pinned: the game's
 docs/console-https.md): GAME_LIST_OK and the list, or another result and
-the plain HTTP list is asked instead */
+the plain HTTP list is asked instead, unless the server's key or name was
+refused (GAME_LIST_ERROR_UNCHECKED: the fetch ends) */
 static int fetch_https(char *buffer, int test)
 {
 	struct game_list_response response;
@@ -317,12 +319,13 @@ static int fetch_https(char *buffer, int test)
 		&received, FETCH_TIMEOUT);
 	if (result != CONSOLE_HTTPS_OK)
 	{
-		x360_log("game list: HTTPS: %s; asking over plain HTTP", console_https_error_string(result));
-		/* (a key or a name refused is refused again: plain HTTP for the rest
-		of this run) */
-		if (result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME)
-			https_refused = 1;
-		return GAME_LIST_ERROR_CONNECT;
+		/* (a key or a name refused: the server is not the list's as far as
+		this console can tell, and no list is taken from it, over plain HTTP
+		either) */
+		https_refused = result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME;
+		x360_log("game list: HTTPS: %s; %s", console_https_error_string(result),
+			https_refused ? "no list this time" : "asking over plain HTTP");
+		return https_refused ? game_list_after_https(1) : GAME_LIST_ERROR_CONNECT;
 	}
 	result = game_list_parse_response(buffer, received, &response);
 	if (result != GAME_LIST_OK)
@@ -353,12 +356,15 @@ static int fetch_once(char *buffer, int test, int attempt)
 	list_secure = 0;
 	/* (HTTPS first, on each refresh's first try; a list that came over it
 	ends the fetch, anything else falls back) */
-	if (attempt == 1 && !https_refused && console_https_available())
+	if (attempt == 1 && console_https_available())
 	{
+		https_refused = 0;
 		result = fetch_https(buffer, test);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			return result;
 	}
+	if (https_refused)
+		return game_list_after_https(1);
 	start = GetTickCount();
 	address = posix_resolve_ipv4(GAME_LIST_HOST);
 	if (test)
@@ -459,12 +465,12 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 		return 0;
 	}
 	x360_https_start();
-	x360_log("game list: getting %s%s", https_refused ? "http://" GAME_LIST_HOST : "https://" CONSOLE_HTTPS_SITE,
-		GAME_LIST_PATH);
+	x360_log("game list: getting %s%s",
+		console_https_available() ? "https://" CONSOLE_HTTPS_SITE : "http://" GAME_LIST_HOST, GAME_LIST_PATH);
 	for (attempt = 1; attempt <= ATTEMPTS; attempt++)
 	{
 		result = fetch_once(buffer, test && attempt == 1, attempt);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
 		x360_log("game list: try %d of %d: %s", attempt, ATTEMPTS, game_list_error_string(result));
 		if (attempt < ATTEMPTS)
@@ -590,4 +596,9 @@ int x360_game_list_state(void)
 const char *x360_game_list_error(void)
 {
 	return game_list_error_string(shown_error);
+}
+
+int x360_game_list_unchecked(void)
+{
+	return shown_error == GAME_LIST_ERROR_UNCHECKED;
 }
