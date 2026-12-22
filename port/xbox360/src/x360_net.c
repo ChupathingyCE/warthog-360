@@ -39,6 +39,7 @@ its kind).
 
 #include "posix.h"
 #include "x360_port.h"
+#include "x360_local_source.h"
 
 static volatile LONG network_state; /* 0 not started, 1 starting, 2 up, 3 failed */
 
@@ -179,6 +180,9 @@ static void incoming(void *address, const int *address_length)
 	}
 }
 
+/* (below: the game's datagram sockets) */
+static void datagram_socket_set(int handle, int open);
+
 int posix_socket_last_error(void)
 {
 	return WSAGetLastError();
@@ -222,6 +226,8 @@ int posix_socket(int family, int type, int protocol)
 		/* (a datagram socket may broadcast: system link's searches) */
 		BOOL on = TRUE;
 
+		datagram_socket_set((int)handle, 1);
+
 		setsockopt(handle, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof(on));
 	}
 	return (int)handle;
@@ -235,6 +241,7 @@ int posix_socket_close(int handle)
 {
 	if (is_loopback_socket(handle))
 		loopback_socket_set(handle, 0);
+	datagram_socket_set(handle, 0);
 	return closesocket((SOCKET)handle) == 0 ? 0 : -1;
 }
 
@@ -247,7 +254,9 @@ p2p.c: the host's datagrams for the game come from them, its connections go
 to them), so a bind to 127.0.0.1 takes every address instead, and the
 socket still says it is bound to 127.0.0.1 (getsockname): xnet.c and p2p.c
 see the binding they asked for, and p2p.c takes only the game's own
-traffic from them. */
+traffic from them. A datagram to one is taken only from the console's own
+address and a port one of the game's own datagram sockets is bound to
+(x360_local_source.h): the rest never reaches the game. */
 
 #define MAXIMUM_LOOPBACK_SOCKETS 64
 
@@ -286,6 +295,78 @@ static void loopback_socket_set(int handle, int bound)
 				MAXIMUM_LOOPBACK_SOCKETS);
 		told = 1;
 	}
+}
+
+/* ---------- the game's own datagram sockets
+
+Every datagram socket the game has open, and the ports they are bound to
+(asked of the sockets, so one bound by its first send counts too). The
+ports are read again when a socket opens, closes or binds, and when a
+datagram comes from a port not among them, at most every 50 ms. */
+
+#define MAXIMUM_DATAGRAM_SOCKETS 128
+#define OWN_PORTS_REFRESH 50
+
+static volatile LONG datagram_sockets[MAXIMUM_DATAGRAM_SOCKETS];
+static volatile LONG datagram_sockets_changed = 1;
+static volatile LONG own_ports_busy;
+static unsigned short own_ports[MAXIMUM_DATAGRAM_SOCKETS];
+static int own_port_count;
+static DWORD own_ports_time;
+
+static void datagram_socket_set(int handle, int open)
+{
+	int index;
+
+	for (index = 0; handle && index < MAXIMUM_DATAGRAM_SOCKETS; index++)
+	{
+		if (open ? InterlockedCompareExchange(&datagram_sockets[index], (LONG)handle, 0) == 0 :
+			InterlockedCompareExchange(&datagram_sockets[index], 0, (LONG)handle) == (LONG)handle)
+		{
+			break;
+		}
+	}
+	InterlockedExchange(&datagram_sockets_changed, 1);
+}
+
+static void own_ports_read(void)
+{
+	int index;
+
+	own_port_count = 0;
+	for (index = 0; index < MAXIMUM_DATAGRAM_SOCKETS; index++)
+	{
+		struct sockaddr_in bound;
+		int length = sizeof(bound);
+		LONG handle = datagram_sockets[index];
+
+		memset(&bound, 0, sizeof(bound));
+		if (handle && getsockname((SOCKET)handle, (struct sockaddr *)&bound, &length) == 0 && bound.sin_port)
+			own_ports[own_port_count++] = bound.sin_port;
+	}
+	own_ports_time = GetTickCount();
+}
+
+/* 1 if a datagram to a socket bound for 127.0.0.1 came from one of the
+game's own sockets */
+static int own_datagram(const struct sockaddr_in *from)
+{
+	unsigned long own = own_address();
+	int allowed;
+
+	while (InterlockedExchange(&own_ports_busy, 1))
+		Sleep(0);
+	if (InterlockedExchange(&datagram_sockets_changed, 0))
+		own_ports_read();
+	allowed = x360_local_source_allowed(from->sin_addr.s_addr, from->sin_port, own, own_ports, own_port_count);
+	/* (a socket bound by its first send since the ports were read) */
+	if (!allowed && from->sin_addr.s_addr == own && GetTickCount() - own_ports_time >= OWN_PORTS_REFRESH)
+	{
+		own_ports_read();
+		allowed = x360_local_source_allowed(from->sin_addr.s_addr, from->sin_port, own, own_ports, own_port_count);
+	}
+	InterlockedExchange(&own_ports_busy, 0);
+	return allowed;
 }
 
 /* a failed socket call (not one that would block): the first few logged,
@@ -331,6 +412,7 @@ int posix_socket_bind(int handle, const void *address, int address_length)
 			x360_log("network: XNet binds nothing to 127.0.0.1 alone; internet play's stand-ins take every address");
 		told = 1;
 		loopback_socket_set(handle, 1);
+		InterlockedExchange(&datagram_sockets_changed, 1);
 		return 0;
 	}
 	if (bind((SOCKET)handle, address, address_length) != 0)
@@ -338,6 +420,7 @@ int posix_socket_bind(int handle, const void *address, int address_length)
 		socket_failed("bind", WSAGetLastError());
 		return -1;
 	}
+	InterlockedExchange(&datagram_sockets_changed, 1);
 	return 0;
 }
 
@@ -415,12 +498,49 @@ int posix_socket_recv(int handle, void *buffer, int length, int flags)
 
 int posix_socket_recvfrom(int handle, void *buffer, int length, int flags, void *address, int *address_length)
 {
-	int result = recvfrom((SOCKET)handle, buffer, length, flags, address, address_length);
+	int result, tries;
 
-	if (result == SOCKET_ERROR)
-		return -1;
-	incoming(address, address_length);
-	return result;
+	if (!is_loopback_socket(handle))
+	{
+		result = recvfrom((SOCKET)handle, buffer, length, flags, address, address_length);
+		if (result == SOCKET_ERROR)
+			return -1;
+		incoming(address, address_length);
+		return result;
+	}
+	/* (one bound for 127.0.0.1 takes every address on the console: only
+	the game's own datagrams are passed on, x360_local_source.h; another is
+	left out and the next one read, a few at most in one call) */
+	for (tries = 0; tries < 32; tries++)
+	{
+		struct sockaddr_in from;
+		int from_length = sizeof(from);
+
+		memset(&from, 0, sizeof(from));
+		result = recvfrom((SOCKET)handle, buffer, length, flags, (struct sockaddr *)&from, &from_length);
+		if (result == SOCKET_ERROR)
+			return -1;
+		if (from_length >= (int)sizeof(from) && from.sin_family == AF_INET && own_datagram(&from))
+		{
+			if (address && address_length)
+			{
+				int size = *address_length < (int)sizeof(from) ? *address_length : (int)sizeof(from);
+
+				memcpy(address, &from, (size_t)size);
+				*address_length = size;
+				incoming(address, address_length);
+			}
+			return result;
+		}
+		{
+			static LONG told;
+
+			if (InterlockedIncrement(&told) <= 4)
+				x360_log("network: a datagram for 127.0.0.1 that was not the game's own was left out");
+		}
+	}
+	WSASetLastError(WSAEWOULDBLOCK);
+	return -1;
 }
 
 int posix_socket_shutdown(int handle, int how)

@@ -156,4 +156,14 @@ cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
 # HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
+# a socket bound for 127.0.0.1 takes only the game's own datagrams: the
+# console's address and one of the game's ports (x360_local_source.c, asked
+# by x360_net.c's posix_socket_recvfrom)
+$CC -std=c89 -pedantic -Wall -Wextra -Werror $SAN port/xbox360/tests/local_source_test.c \
+	port/xbox360/src/x360_local_source.c -o "$OUT/local_source_test"
+"$OUT/local_source_test"
+grep -q 'own_datagram(&from)' port/xbox360/src/x360_net.c || {
+	echo "$0: x360_net.c does not check where a datagram for 127.0.0.1 came from" >&2
+	exit 1
+}
 echo "$0: ok"
