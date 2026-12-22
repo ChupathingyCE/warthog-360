@@ -261,9 +261,10 @@ REPLACED_PLATFORM_SOURCES = {
 # switch, which reads it
 HTTPS_PLATFORM_SOURCES = {"delta.c", "delta_peer_game.c"}
 # the console's units that call the client: the client itself
-# (x360_https.c) and the game list (x360_online.c, which sizes its thread
-# by delta.h's DELTA_REFRESH_STACK_SIZE)
-HTTPS_CONSOLE_SOURCES = {"x360_https.c", "x360_online.c"}
+# (x360_https.c), the game list (x360_online.c, which sizes its thread
+# by delta.h's DELTA_REFRESH_STACK_SIZE) and Link Profile's requests
+# (x360_console_link.c)
+HTTPS_CONSOLE_SOURCES = {"x360_https.c", "x360_online.c", "x360_console_link.c"}
 # the console's copies of the maps' swapped tags (x360_map_swap_cache.c),
 # which see the game's port/console/include for what the game hands over
 MAP_CACHE_CONSOLE_SOURCES = {"x360_map_swap_cache.c"}
