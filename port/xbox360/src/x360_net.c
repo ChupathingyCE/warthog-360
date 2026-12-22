@@ -231,10 +231,14 @@ int posix_socket(int family, int type, int protocol)
 static int is_loopback_socket(int handle);
 static void loopback_socket_set(int handle, int bound);
 
+/* (below: the addresses sockets were connected to) */
+static void peer_socket_set(int handle, const void *address, int address_length);
+
 int posix_socket_close(int handle)
 {
 	if (is_loopback_socket(handle))
 		loopback_socket_set(handle, 0);
+	peer_socket_set(handle, NULL, 0);
 	return closesocket((SOCKET)handle) == 0 ? 0 : -1;
 }
 
@@ -341,10 +345,78 @@ int posix_socket_bind(int handle, const void *address, int address_length)
 	return 0;
 }
 
+/* ---------- the addresses sockets were connected to
+
+Xenia has no getpeername: the call returns without doing anything or
+setting an error. A client's datagram socket, which the game connects to its
+host, then had no peer address, and every datagram from the host was dropped
+as coming from an unknown address (the client never saw its own player).
+A getpeername that fails without an error answers with the address the
+socket was connected to. The console's own getpeername always succeeds or
+sets an error, so there nothing changes. */
+
+#define MAXIMUM_PEER_SOCKETS 64
+
+static struct
+{
+	volatile LONG handle;
+	struct sockaddr_in address;
+} peer_sockets[MAXIMUM_PEER_SOCKETS];
+
+/* the address a socket was connected to; NULL forgets it */
+static void peer_socket_set(int handle, const void *address, int address_length)
+{
+	int index;
+
+	if (!handle)
+		return;
+	for (index = 0; index < MAXIMUM_PEER_SOCKETS; index++)
+	{
+		if (peer_sockets[index].handle == (LONG)handle)
+			InterlockedCompareExchange(&peer_sockets[index].handle, 0, (LONG)handle);
+	}
+	if (!address || address_length < (int)sizeof(struct sockaddr_in) ||
+		((const struct sockaddr_in *)address)->sin_family != AF_INET)
+	{
+		return;
+	}
+	/* (only a slot seen free is tried: an exchange that fails its compare
+	leaves the processor's reservation held, and Xenia stops at the next
+	one) */
+	for (index = 0; index < MAXIMUM_PEER_SOCKETS; index++)
+	{
+		if (peer_sockets[index].handle == 0 &&
+			InterlockedCompareExchange(&peer_sockets[index].handle, (LONG)handle, 0) == 0)
+		{
+			memcpy(&peer_sockets[index].address, address, sizeof(struct sockaddr_in));
+			return;
+		}
+	}
+}
+
+static int peer_socket_get(int handle, void *address, int *address_length)
+{
+	int index;
+
+	if (!handle || !address || !address_length || *address_length < (int)sizeof(struct sockaddr_in))
+		return 0;
+	for (index = 0; index < MAXIMUM_PEER_SOCKETS; index++)
+	{
+		if (peer_sockets[index].handle == (LONG)handle)
+		{
+			memcpy(address, &peer_sockets[index].address, sizeof(struct sockaddr_in));
+			*address_length = sizeof(struct sockaddr_in);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int posix_socket_connect(int handle, const void *address, int address_length)
 {
 	struct sockaddr_in storage;
 
+	peer_socket_set(handle, address, address_length);
 	address = outgoing(address, address_length, &storage);
 	return connect((SOCKET)handle, address, address_length) == 0 ? 0 : -1;
 }
@@ -361,6 +433,9 @@ int posix_socket_accept(int handle, void *address, int *address_length)
 	if (accepted == INVALID_SOCKET)
 		return -1;
 	incoming(address, address_length);
+	/* (an accepted socket's peer, as a connected one's: Xenia's getpeername) */
+	if (address && address_length)
+		peer_socket_set((int)accepted, address, *address_length);
 	return (int)accepted;
 }
 
@@ -477,7 +552,21 @@ int posix_socket_getsockname(int handle, void *address, int *address_length)
 
 int posix_socket_getpeername(int handle, void *address, int *address_length)
 {
-	if (getpeername((SOCKET)handle, address, address_length) != 0)
+	int result, written;
+
+	if (address && address_length && *address_length >= (int)sizeof(struct sockaddr_in))
+		memset(address, 0, sizeof(struct sockaddr_in));
+	WSASetLastError(0);
+	result = getpeername((SOCKET)handle, address, address_length);
+	written = address && ((struct sockaddr_in *)address)->sin_family != 0;
+	/* (no address and no error: the call never ran; the address connected
+	to) */
+	if ((result != 0 || !written) && WSAGetLastError() == 0 &&
+		peer_socket_get(handle, address, address_length))
+	{
+		return 0;
+	}
+	if (result != 0)
 		return -1;
 	incoming(address, address_length);
 	return 0;
