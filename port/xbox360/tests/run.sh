@@ -156,4 +156,11 @@ cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
 # HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
+# Link Profile asks the site over HTTPS, on a thread whose stack has room
+# for the TLS session (x360_console_link.c)
+grep -q '^	link_https_request,$' port/xbox360/src/x360_console_link.c &&
+	grep -q '^#define LINK_STACK (64 \* 1024 + CONSOLE_HTTPS_STACK_SIZE)$' port/xbox360/src/x360_console_link.c || {
+	echo "$0: Link Profile does not ask over HTTPS, or its thread has no room for it" >&2
+	exit 1
+}
 echo "$0: ok"
