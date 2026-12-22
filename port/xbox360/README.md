@@ -78,6 +78,7 @@ What the test works around in Xenia:
 - No sound: it runs with `--apu=nop`, where XAudio2 cannot make its mastering voice. The game says so and goes on silent.
 - Xenia's Linux build opens a file asked for with read and write access as write-only, so every read of the game's cache files fails. The test preloads a small library into Xenia that opens such files in its own folder for reading too.
 - Xenia leaves files in `/dev/shm` when it is killed. The test removes the ones it made.
+- Xenia's Linux build gets five socket calls wrong for a game that joins another: UDP datagrams go to their address and port with the bytes reversed, the port a datagram came from reaches the game reversed, a socket bound to any port is bound to 10000 (so the second one fails), a connection under way reads as an error, and `select` looks at the host's first file only. The same library puts all five right, and refuses any datagram for an address outside 127.0.0.0/8, so a test never reaches the network.
 
 ## Developer tools
 
