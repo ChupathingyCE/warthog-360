@@ -15,6 +15,10 @@ waits on them:
    Xbox asks for it, parsed; the list is the Multiplayer menu's ONLINE GAMES
    (game/x360_browser_screen.c).
 
+With network.online off in config.toml the list and the signed table are
+never fetched: the thread waits for the game to read its settings, runs the
+self-test (this console only), and goes no further.
+
 Each step is one line in game:\port.txt and on the debug channel ("net
 test: ..."). Never an address: only its kind, as x360_net.c logs them.
 The sockets are x360_net.c's (posix.h), so the list and the self-test go
@@ -38,11 +42,17 @@ The same thread then fetches the signed legacy table when it is due
 /* (the game's network_distributed.c) the messages turned to the PC's byte order and
 back, against the PC's bytes; the count that differ */
 long network_wire_self_test(char *report, long report_size);
+/* (the game's port_config.c) */
+int config_loaded_yet(void);
+int config_boolean(const char *name);
 
 #define FETCH_TIMEOUT 15000
 #define ATTEMPTS 3
 #define RETRY_WAIT 10000
 #define ECHO_WAIT 2000
+/* how long the first fetch waits for the game to read config.toml, then
+reads it itself */
+#define SETTINGS_WAIT 60000
 /* the response's buffer and the fetch's frames, CONSOLE_HTTPS_STACK_SIZE
 more the TLS session's arena and Mbed TLS's frames, and
 DELTA_REFRESH_STACK_SIZE the signed table's document */
@@ -53,7 +63,9 @@ enum
 	_list_idle,
 	_list_fetching,
 	_list_done,
-	_list_failed
+	_list_failed,
+	/* not fetched: network.online is off */
+	_list_off
 };
 
 /* the fetch's thread writes fetched, then the state (an interlocked store,
@@ -410,6 +422,17 @@ static void self_test(void)
 		x360_log("net test: UDP to this console's own port FAILED: %s", failure);
 }
 
+/* network.online, once the game has read its settings (the thread starts
+before it does) */
+static int online_allowed(void)
+{
+	DWORD start = GetTickCount();
+
+	while (!config_loaded_yet() && GetTickCount() - start < SETTINGS_WAIT)
+		Sleep(100);
+	return config_boolean("network.online");
+}
+
 static DWORD WINAPI online_thread(LPVOID parameter)
 {
 	/* (the stack's: 10 KB the thread has no other use for) */
@@ -421,6 +444,13 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 	{
 		self_tested = 1;
 		self_test();
+	}
+	if (!online_allowed())
+	{
+		if (test)
+			x360_log("net test: done (network.online is off: no DNS or HTTP test)");
+		set_state(_list_off);
+		return 0;
 	}
 	if (!x360_network_start())
 	{
@@ -512,10 +542,20 @@ static void take(void)
 {
 	LONG state = list_state;
 
-	if (list_taken || (state != _list_done && state != _list_failed))
+	if (list_taken || (state != _list_done && state != _list_failed && state != _list_off))
 		return;
 	X360_LWSYNC();
 	list_taken = 1;
+	if (state == _list_off)
+	{
+		static int off_logged;
+
+		if (!off_logged)
+			x360_log("game list: not fetched (network.online is off)");
+		off_logged = 1;
+		shown_state = X360_GAME_LIST_OFF;
+		return;
+	}
 	if (state == _list_failed)
 	{
 		shown_error = list_error;
