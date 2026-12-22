@@ -51,6 +51,16 @@
 #             run drew, warthog-360 #133). Each goes in the first pass, before
 #             the maps
 #
+# --add       keep the cache that is in --out and add to it (a run that was
+#             left out before, or stopped): without it --out is made anew
+#
+# --stamp-only  write --out's game_translators.txt alone and stop: each of
+#             the game's shader translators with its stamp (tools/
+#             xbox360_shader_pack.py stamp), the text the pack was made
+#             from. port/xbox360/tests/run.sh fails when the game's differ.
+#             Use it when a game change touched a translator but a map run
+#             in Xenia with the pack compiles nothing (the text is the same)
+#
 # Every shader the runs ask for must compile: one the console's compiler
 # refuses ("gl: a ... shader did not compile", its HLSL kept in the run's
 # glsl folder) is a shader the console never draws, so the script fails
@@ -83,6 +93,8 @@ jobs=2
 passes=2
 variants="default per_pixel"
 plain="a10:2700"
+add=0
+stamp_only=0
 campaign="a10 a30 a50 b30 b40 c10 c20 c40 d20 d40"
 multiplayer="beavercreek bloodgulch boardingaction carousel chillout damnation hangemhigh longest prisoner putput ratrace sidewinder wizard"
 maps="$multiplayer $campaign"
@@ -101,9 +113,28 @@ while [ $# -gt 0 ]; do
 		--jobs) jobs=$2; shift 2 ;;
 		--passes) passes=$2; shift 2 ;;
 		--plain) plain=$2; shift 2 ;;
+		--add) add=1; shift ;;
+		--stamp-only) stamp_only=1; shift ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
+# the game's shader translators, whose GLSL the pack is keyed by, with
+# their stamps now (tools/xbox360_shader_pack.py stamp): the pack is this
+# text's (port/xbox360/tests/run.sh checks it)
+write_stamps() {
+	mkdir -p "$out"
+	{
+		echo "# the game's shader translators the pack was made from: stamp, path in the game"
+		for file in port/linux/src/nv2a_vsh.c port/linux/src/nv2a_psh.c port/linux/src/nv2a_pixel_key.h \
+			port/linux/src/plasma_model_shader.c; do
+			echo "$(python3 tools/xbox360_shader_pack.py stamp "chupathingyce/$file") $file"
+		done
+	} > "$out/game_translators.txt"
+}
+if [ "$stamp_only" = 1 ]; then
+	write_stamps
+	exit 0
+fi
 if [ -z "$host" ] || [ -z "$xenia" ] || [ -z "$maps_root" ]; then
 	echo "usage: $0 --host HOST --xenia PATH --maps-root SCRIPT [--xex FILE] [--out DIR] [--logs DIR]" \
 		"[--maps 'a10 bloodgulch'] [--variants 'default per_pixel'] [--seconds N] [--jobs N] [--passes N]" \
@@ -221,7 +252,9 @@ chain() {
 }
 
 before_all=$(shader_count "$out")
-rm -rf "$out"
+if [ "$add" = 0 ]; then
+	rm -rf "$out"
+fi
 mkdir -p "$out"
 items=()
 for map in $maps; do
@@ -321,6 +354,7 @@ for file in "$out"/*.vsh "$out"/*.psh; do
 	fi
 done
 echo "left out $left_out files no shader in the list names (XDK $xdk)" | tee -a "$coverage"
+write_stamps
 # the GLSL index the pack carries: which compiled shader each text in the
 # list translates to, for this translator and XDK, so the console finds its
 # shaders at start-up without translating them

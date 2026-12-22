@@ -1,0 +1,5 @@
+# the game's shader translators the pack was made from: stamp, path in the game
+6642e98789738e41 port/linux/src/nv2a_vsh.c
+6cd8fc876db54dc0 port/linux/src/nv2a_psh.c
+0bc58a510acf8673 port/linux/src/nv2a_pixel_key.h
+93e70afa7eb0652e port/linux/src/plasma_model_shader.c
