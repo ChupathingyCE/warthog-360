@@ -380,9 +380,13 @@ static void peer_socket_set(int handle, const void *address, int address_length)
 	{
 		return;
 	}
+	/* (only a slot seen free is tried: an exchange that fails its compare
+	leaves the processor's reservation held, and Xenia stops at the next
+	one) */
 	for (index = 0; index < MAXIMUM_PEER_SOCKETS; index++)
 	{
-		if (InterlockedCompareExchange(&peer_sockets[index].handle, (LONG)handle, 0) == 0)
+		if (peer_sockets[index].handle == 0 &&
+			InterlockedCompareExchange(&peer_sockets[index].handle, (LONG)handle, 0) == 0)
 		{
 			memcpy(&peer_sockets[index].address, address, sizeof(struct sockaddr_in));
 			return;
