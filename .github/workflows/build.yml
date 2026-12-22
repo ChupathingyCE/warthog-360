@@ -98,6 +98,22 @@ jobs:
             exit 1
           fi
 
+      # the game's tag byte swap tables (port/console/game/
+      # tag_byte_swap_tables.c) are the ones its tag_swap_generate.py makes
+      # from this build's game units: a game change that moves a tag
+      # structure's field, with the tables left as they were, reads that
+      # field in the wrong byte order on the console. A warning for now:
+      # the pinned game's tables still differ (they are made again in the
+      # game's #3283); once the pin has that, and this runner's output is
+      # the same as the game's, the step fails the build instead
+      - name: The tag swap tables are the game's
+        run: |
+          python3 chupathingyce/tools/tag_swap_generate.py --build . --output build/tag_swap_tables_now.c
+          if ! cmp -s build/tag_swap_tables_now.c chupathingyce/port/console/game/tag_byte_swap_tables.c; then
+            diff -u chupathingyce/port/console/game/tag_byte_swap_tables.c build/tag_swap_tables_now.c | head -40 || true
+            echo "::warning::the game's tag swap tables are not what tools/tag_swap_generate.py makes from this build: make them again in the game (python3 chupathingyce/tools/tag_swap_generate.py --build . in a configured Xbox 360 build)"
+          fi
+
       # (oxdklink reads LLD for the linker and LLVM_PREFIX for llvm-ar: the
       # patched LLVM's, built alongside its clang)
       # (the runner's .env is the job's process environment, not the env
