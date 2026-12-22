@@ -433,6 +433,9 @@ int posix_socket_accept(int handle, void *address, int *address_length)
 	if (accepted == INVALID_SOCKET)
 		return -1;
 	incoming(address, address_length);
+	/* (an accepted socket's peer, as a connected one's: Xenia's getpeername) */
+	if (address && address_length)
+		peer_socket_set((int)accepted, address, *address_length);
 	return (int)accepted;
 }
 
