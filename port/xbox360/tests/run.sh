@@ -156,6 +156,15 @@ cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
 # HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
+# a list server whose key or name is refused over HTTPS ends the fetch: the
+# plain list is not asked (x360_online.c, game_list_parse.c)
+$CC -Wall -Wextra -Werror $SAN -Iport/xbox360/include port/xbox360/tests/list_check_test.c \
+	port/xbox360/src/game_list_parse.c -o "$OUT/list_check_test"
+"$OUT/list_check_test"
+grep -q 'game_list_after_https(1)' port/xbox360/src/x360_online.c && ! grep -q 'plain HTTP for the rest' port/xbox360/src/x360_online.c || {
+	echo "$0: a list server refused over HTTPS must end the fetch" >&2
+	exit 1
+}
 # a socket bound for 127.0.0.1 takes only the game's own datagrams: the
 # console's address and one of the game's ports (x360_local_source.c, asked
 # by x360_net.c's posix_socket_recvfrom)
