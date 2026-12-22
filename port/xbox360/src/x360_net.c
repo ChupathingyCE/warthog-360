@@ -364,11 +364,26 @@ int posix_socket_accept(int handle, void *address, int *address_length)
 	return (int)accepted;
 }
 
+/* a stream's send or recv that failed with the thread's error left as it
+was before the call: Xenia's NetDll_send and NetDll_recv set none (a stale
+code from an earlier call made the game drop the connection: a join to a
+PC host failed at its first read). The console's own Winsock always sets
+one, so there the error is untouched; otherwise nothing was ready, which is
+WSAEWOULDBLOCK */
+static int stream_failed(void)
+{
+	if (WSAGetLastError() == 0)
+		WSASetLastError(WSAEWOULDBLOCK);
+	return -1;
+}
+
 int posix_socket_send(int handle, const void *buffer, int length, int flags)
 {
-	int result = send((SOCKET)handle, buffer, length, flags);
+	int result;
 
-	return result == SOCKET_ERROR ? -1 : result;
+	WSASetLastError(0);
+	result = send((SOCKET)handle, buffer, length, flags);
+	return result == SOCKET_ERROR ? stream_failed() : result;
 }
 
 int posix_socket_sendto(int handle, const void *buffer, int length, int flags, const void *address,
@@ -391,9 +406,11 @@ int posix_socket_sendto(int handle, const void *buffer, int length, int flags, c
 
 int posix_socket_recv(int handle, void *buffer, int length, int flags)
 {
-	int result = recv((SOCKET)handle, buffer, length, flags);
+	int result;
 
-	return result == SOCKET_ERROR ? -1 : result;
+	WSASetLastError(0);
+	result = recv((SOCKET)handle, buffer, length, flags);
+	return result == SOCKET_ERROR ? stream_failed() : result;
 }
 
 int posix_socket_recvfrom(int handle, void *buffer, int length, int flags, void *address, int *address_length)
