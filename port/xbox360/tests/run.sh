@@ -176,4 +176,20 @@ cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
 # HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
+# Link Profile asks the site over HTTPS, on a thread whose stack has room
+# for the TLS session (x360_console_link.c)
+grep -q '^	link_https_request,$' port/xbox360/src/x360_console_link.c &&
+	grep -q '^#define LINK_STACK (64 \* 1024 + CONSOLE_HTTPS_STACK_SIZE)$' port/xbox360/src/x360_console_link.c || {
+	echo "$0: Link Profile does not ask over HTTPS, or its thread has no room for it" >&2
+	exit 1
+}
+# a list server whose key or name is refused over HTTPS ends the fetch: the
+# plain list is not asked (x360_online.c, game_list_parse.c)
+$CC -Wall -Wextra -Werror $SAN -Iport/xbox360/include port/xbox360/tests/list_check_test.c \
+	port/xbox360/src/game_list_parse.c -o "$OUT/list_check_test"
+"$OUT/list_check_test"
+grep -q 'game_list_after_https(1)' port/xbox360/src/x360_online.c && ! grep -q 'plain HTTP for the rest' port/xbox360/src/x360_online.c || {
+	echo "$0: a list server refused over HTTPS must end the fetch" >&2
+	exit 1
+}
 echo "$0: ok"

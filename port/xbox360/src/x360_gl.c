@@ -632,6 +632,9 @@ static void generate(GLsizei count, GLuint *names, int type, size_t size)
 		void *data = size ? calloc(1, size) : NULL;
 
 		names[index] = object_new(type, data);
+		/* (no name left: the object is not kept without one) */
+		if (!names[index])
+			free(data);
 	}
 }
 
@@ -1627,10 +1630,35 @@ static void texture_upload_timed(struct texture *texture, GLenum target, int lev
 	unsigned long row_bytes = (width + block - 1) / block * bytes_per_block;
 	unsigned long slice, row;
 	const unsigned char *source = data;
+	unsigned long level_width, level_height, level_depth;
 
-	if (!texture->d3d || !data || level >= texture->levels)
+	if (!texture->d3d || !data || level < 0 || level >= texture->levels)
 		return;
 	(void)format;
+	/* (texels outside the level are not the texture's to write: such an
+	upload is left out whole, since its rows would not line up cut short) */
+	level_width = level_size(texture->width, level);
+	level_height = level_size(texture->height, level);
+	level_depth = texture->target == GL_TEXTURE_3D ? level_size(texture->depth, level) : 1;
+	if (texture->compressed)
+	{
+		level_width = (level_width + 3) & ~3UL;
+		level_height = (level_height + 3) & ~3UL;
+	}
+	if (x > level_width || width > level_width - x || y > level_height || height > level_height - y ||
+		(depth ? depth : 1) > level_depth)
+	{
+		static struct log_limit outside_log;
+
+		if (log_limit_due(&outside_log))
+		{
+			x360_log("gl: an upload of %lux%lux%lu at %lu,%lu is outside level %d (%lux%lux%lu); left out "
+				"(%lu more since the last line)", width, height, depth ? depth : 1, x, y, level, level_width,
+				level_height, level_depth, outside_log.held);
+			outside_log.held = 0;
+		}
+		return;
+	}
 	for (slice = 0; slice < (depth ? depth : 1); slice++)
 	{
 		D3DLOCKED_RECT locked;
@@ -1641,20 +1669,37 @@ static void texture_upload_timed(struct texture *texture, GLenum target, int lev
 		if (texture->target == GL_TEXTURE_3D)
 		{
 			if (slice == 0)
-				IDirect3DVolumeTexture9_LockBox((D3DVolumeTexture *)texture->d3d, (UINT)level, &box, NULL, 0);
+			{
+				box.pBits = NULL;
+				if (FAILED(IDirect3DVolumeTexture9_LockBox((D3DVolumeTexture *)texture->d3d, (UINT)level, &box, NULL,
+					0)) || !box.pBits)
+				{
+					return;
+				}
+			}
 			destination = (unsigned char *)box.pBits + slice * box.SlicePitch;
 			pitch = box.RowPitch;
 		}
 		else if (texture->target == GL_TEXTURE_CUBE_MAP)
 		{
-			IDirect3DCubeTexture9_LockRect((D3DCubeTexture *)texture->d3d,
-				(D3DCUBEMAP_FACES)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X), (UINT)level, &locked, NULL, 0);
+			locked.pBits = NULL;
+			if (FAILED(IDirect3DCubeTexture9_LockRect((D3DCubeTexture *)texture->d3d,
+				(D3DCUBEMAP_FACES)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X), (UINT)level, &locked, NULL, 0)) ||
+				!locked.pBits)
+			{
+				return;
+			}
 			destination = locked.pBits;
 			pitch = locked.Pitch;
 		}
 		else
 		{
-			IDirect3DTexture9_LockRect((D3DTexture *)texture->d3d, (UINT)level, &locked, NULL, 0);
+			locked.pBits = NULL;
+			if (FAILED(IDirect3DTexture9_LockRect((D3DTexture *)texture->d3d, (UINT)level, &locked, NULL, 0)) ||
+				!locked.pBits)
+			{
+				return;
+			}
 			destination = locked.pBits;
 			pitch = locked.Pitch;
 		}
