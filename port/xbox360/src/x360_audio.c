@@ -80,6 +80,7 @@ static DWORD WINAPI audio_thread(LPVOID parameter)
 			/* (the mixer's floats for one buffer: it calls
 			SDL_PutAudioStreamData, which submits it) */
 			int wanted = BUFFER_FRAMES * CHANNELS * (int)sizeof(float);
+			unsigned long submitted_before = audio.submitted, filled_before = audio.filled;
 			LARGE_INTEGER before, after;
 
 			QueryPerformanceCounter(&before);
@@ -90,7 +91,11 @@ static DWORD WINAPI audio_thread(LPVOID parameter)
 			audio.last_mix_end = after.QuadPart;
 			if (after.QuadPart - before.QuadPart > audio.mix_longest)
 				audio.mix_longest = after.QuadPart - before.QuadPart;
-			continue;
+			/* (a mixer that gave nothing, the sound system not up yet or
+			shut down, is asked again after a wait: asking at once would
+			keep this hardware thread busy for no sound) */
+			if (audio.submitted != submitted_before || audio.filled != filled_before)
+				continue;
 		}
 		Sleep(2);
 	}
@@ -147,7 +152,6 @@ _Bool SDL_ResumeAudioStreamDevice(void *stream)
 		return 0;
 	if (audio.running)
 		return 1;
-	audio.running = TRUE;
 	IXAudio2SourceVoice_Start(audio.voice, 0, XAUDIO2_COMMIT_NOW);
 	{
 		LARGE_INTEGER frequency;
@@ -159,7 +163,13 @@ _Bool SDL_ResumeAudioStreamDevice(void *stream)
 	}
 	thread = CreateThread(NULL, 0x40000, audio_thread, NULL, CREATE_SUSPENDED, NULL);
 	if (!thread)
+	{
+		/* (not marked as running: the next resume tries again) */
+		x360_log("audio: the mixing thread could not start (error %lu); no sound until it does",
+			(unsigned long)GetLastError());
 		return 0;
+	}
+	audio.running = TRUE;
 	/* (on a hardware thread of its own: away from the game's core, and not
 	the one the sound engine itself works on) */
 	XSetThreadProcessor(thread, X360_THREAD_AUDIO);
