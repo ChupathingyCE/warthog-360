@@ -292,6 +292,19 @@ int posix_replace_file(const char *from, const char *to)
 	return 0;
 }
 
+/* the name a file is written under before posix_replace_file puts it in
+place: the console runs one game, so no process number (as the desktops add) */
+int posix_temporary_path(const char *path, char *temporary, posix_ulong size)
+{
+	int length;
+
+	if (size == 0)
+		return 0;
+	length = _snprintf(temporary, size - 1, "%s.new", path);
+	temporary[size - 1] = '\0';
+	return length > 0 && (posix_ulong)length < size - 1;
+}
+
 int posix_make_directory(const char *path)
 {
 	char console_path[MAX_PATH];
