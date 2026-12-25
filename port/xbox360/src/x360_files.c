@@ -232,6 +232,19 @@ int posix_is_link(const char *path)
 	return 0;
 }
 
+/* (as on Windows: an empty folder or a file; with no links here, the game's
+disc image import never asks) */
+int posix_remove_link(const char *path)
+{
+	char console_path[MAX_PATH];
+
+	x360_path(path, console_path, sizeof(console_path));
+	if (RemoveDirectoryA(console_path) || DeleteFileA(console_path))
+		return 0;
+	errno = x360_errno_from_error(GetLastError());
+	return -1;
+}
+
 int posix_rename_directory(const char *from, const char *to)
 {
 	char console_from[MAX_PATH], console_to[MAX_PATH];
