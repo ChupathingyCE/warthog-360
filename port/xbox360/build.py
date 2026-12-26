@@ -158,7 +158,7 @@ GAME_FLAGS = [
 
 # the menus' map list and the Xbox map packs (maps_<pack>: Halo CE+), as the
 # original Xbox and the desktop builds have them (the game's
-# port/linux/game/ui_map_list.c, map_packs.c); the console list's packs=1
+# port/common/ui/game/ui_map_list.c, map_packs.c); the console list's packs=1
 MAP_LIST_DEFINES = ["-DHALO_MAP_LIST"]
 
 # Delta Peer as a client, as the original Xbox has it (the game's
