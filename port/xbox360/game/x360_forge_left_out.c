@@ -2,7 +2,7 @@
 X360_FORGE_LEFT_OUT.C
 
 Forge's calls into the parts the consoles leave out (HALO_CONSOLE_NO_FORGE:
-the game's port/linux/game/forge_ai_tags.c, and game_engine.c's vehicle
+the game's port/common/modes/forge/game/forge_ai_tags.c, and game_engine.c's vehicle
 homes): forge.c is built here, and the 360's link keeps every call it
 makes, so they answer as a game with no AI packs and no layout would.
 Nothing here runs while Forge is off.
