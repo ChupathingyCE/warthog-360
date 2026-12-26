@@ -107,6 +107,12 @@ done
 # (1920x1080 does not fit: its 3D view and depth alone take 3,264 of the
 # 2,048 tiles, so the console draws at 1280x720; shown, not required)
 "$OUT/edram_test" 1920x1080 || echo "$0: 1920x1080 does not fit EDRAM (the console draws at 1280x720)"
+# ONLINE GAMES lists only the games this build can join, and no full co-op
+# game (src/game_list_parse.c, src/game_list_text.c, the game's
+# game_list_rules.h)
+$CC -std=c99 -Wall -Wextra -Werror $SAN -Iport/xbox360/include -I$G port/xbox360/tests/game_list_filter_test.c \
+	port/xbox360/src/game_list_parse.c port/xbox360/src/game_list_text.c -o "$OUT/game_list_filter_test"
+"$OUT/game_list_filter_test"
 # display.gamma's table for the final pass (x360_gamma_table.h)
 $CC -std=c99 -Wall -Wextra -Werror $SAN -Iport/xbox360/src port/xbox360/tests/gamma_table_test.c -lm \
 	-o "$OUT/gamma_table_test"

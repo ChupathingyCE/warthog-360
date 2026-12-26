@@ -7,7 +7,8 @@ game's type, its state, and the list's order. Plain C, bounded, built on
 the host too (warthog-xbox's port/xbox/tests).
 
 The original Xbox's (ChupathingyCE/warthog-xbox, port/xbox/src/
-xbox_game_list_text.c), unchanged but for its header's name.
+xbox_game_list_text.c), with this console's list filter
+(all, multiplayer, co-op) beside its join rule.
 */
 
 #include <string.h>
@@ -206,7 +207,8 @@ int game_list_is_coop(const struct game_list_game *game)
 	return 0;
 }
 
-int game_list_order(const struct game_list *list, unsigned char *order, int filter)
+int game_list_order(const struct game_list *list, unsigned char *order, int filter,
+	int (*joinable)(const struct game_list_game *game))
 {
 	int count = list->count, index, place, shown = 0;
 
@@ -215,11 +217,19 @@ int game_list_order(const struct game_list *list, unsigned char *order, int filt
 	if (count > GAME_LIST_MAXIMUM_GAMES)
 		count = GAME_LIST_MAXIMUM_GAMES;
 	/* (an insertion sort: 64 games at most; the games the filter leaves out
-	skipped) */
+	skipped, and full co-op games, and the games this build can't join, as
+	the desktop's lists leave them out) */
 	for (index = 0; index < count; index++)
 	{
-		if (filter && game_list_is_coop(&list->games[index]) != (filter == 2))
+		int coop = game_list_is_coop(&list->games[index]);
+
+		if (filter && coop != (filter == 2))
 			continue;
+		if ((coop && list->games[index].players >= GAME_LIST_COOP_MOST_PLAYERS) ||
+			(joinable && !joinable(&list->games[index])))
+		{
+			continue;
+		}
 		for (place = shown; place > 0 && before(list, index, order[place - 1]); place--)
 			order[place] = order[place - 1];
 		order[place] = (unsigned char)index;
