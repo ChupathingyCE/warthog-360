@@ -727,6 +727,10 @@ static LONG WINAPI crash_filter(struct _EXCEPTION_POINTERS *information)
 	GlobalMemoryStatus(&status);
 	x360_log("crashed: %u MB of %u MB free; halted", (unsigned int)(status.dwAvailPhys >> 20),
 		(unsigned int)(status.dwTotalPhys >> 20));
+	/* (a retail console with nothing to catch the exception stops on a
+	frozen picture until its power is held. The log has what there is to
+	say, so the game leaves as a halt does) */
+	console_exit_to_launcher();
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
