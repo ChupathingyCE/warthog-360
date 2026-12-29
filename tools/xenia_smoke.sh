@@ -37,6 +37,13 @@
 #             (a phase of its own, map-again): what the first boot left on
 #             the drive (game:\cache: console.map_swap_cache's copies) is
 #             still there
+# --second-menu the second boot goes to the menus again instead of a map,
+#             in the same game folder (a phase of its own, menu2, held for
+#             --seconds): what the first boot saved is there to be loaded.
+#             A config2.toml among the --put files is its config.toml, so
+#             the two boots can press different buttons
+#             (debug.test_input's "menu:" list). Each phase's files.txt
+#             lists what the game folder held when it ended
 # --shots-every a screenshot of the display every N seconds while a phase
 #             runs, and one more at its end, in the phase's shots folder
 #             (default 15; 0 for none). Needs ImageMagick's import
@@ -76,6 +83,7 @@ puts=()
 init_lines=
 xenia_args=()
 map_again=0
+second_menu=0
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -93,6 +101,7 @@ while [ $# -gt 0 ]; do
 		--xenia-arg) xenia_args+=("$2"); shift 2 ;;
 		--shots-every) shots_every=$2; shift 2 ;;
 		--map-again) map_again=1; shift ;;
+		--second-menu) second_menu=1; shift ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
@@ -428,6 +437,7 @@ phase() {
 	for put in "${puts[@]+"${puts[@]}"}"; do
 		cp -R "$put" "$game/"
 	done
+	if [ "$name" != menu ] && [ -f "$game/config2.toml" ]; then cp "$game/config2.toml" "$game/config.toml"; fi
 	echo "$name: starting Xenia"
 	DISPLAY=$display XENIA_RDWR_ROOT="$out/" LD_PRELOAD="$shim" "$xenia" --gpu=vulkan --apu=nop --allow_game_relative_writes=true \
 		--storage_root="$out/xenia/storage" --content_root="$out/xenia/content" --cache_root="$out/xenia/cache" \
@@ -470,6 +480,7 @@ phase() {
 		screenshot "$logs/shots" last
 	fi
 	stop_xenia
+	(cd "$game" && find . -type f -not -name '*.map' -exec ls -l {} + > "$logs/files.txt" 2> /dev/null) || true
 	cp "$game/logs/debug.txt" "$logs/" 2> /dev/null || true
 	cp "$game/port.txt" "$game/config.toml" "$logs/" 2> /dev/null || true
 	cp "$game/debug.txt" "$logs/port-debug.txt" 2> /dev/null || true
@@ -529,8 +540,13 @@ phase menu "" "" "starting main menu music" "$menu_seconds" || status=1
 head -1 "$out/menu/result.txt" >> "$out/summary.txt"
 # (the map: the game's init.txt; it is in once its scripts are read, which
 # follows its tags and its structure bsp)
+if [ "$second_menu" = 1 ]; then
+	phase menu2 "" "" "starting main menu music" "$seconds" || status=1
+	head -1 "$out/menu2/result.txt" >> "$out/summary.txt"
+else
 phase map "${init_lines}map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" "$seconds" || status=1
 head -1 "$out/map/result.txt" >> "$out/summary.txt"
+fi
 if [ "$map_again" = 1 ]; then
 	phase map-again "${init_lines}map_name $map" "starting precaching of map '${map##*\\}'" "scenario scripts:" \
 		"$seconds" || status=1
