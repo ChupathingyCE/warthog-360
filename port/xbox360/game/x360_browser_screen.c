@@ -752,8 +752,12 @@ void browser_screen_render(
 	{
 		char delta[48];
 
+		/* (two lines at the right, Delta's above the counts: on one line
+		they ran into the title) */
 		console_link_panel_summary(delta, sizeof(delta));
-		snprintf(line, sizeof(line), "%s   %d GAMES   %ld PLAYERS", delta, browser_screen.count, players);
+		text(font, _justify_right, &dim_color, SCREEN_LEFT, RULE_Y - 2 - 2 * line_height(font), SCREEN_RIGHT,
+			RULE_Y - 2 - line_height(font), delta);
+		snprintf(line, sizeof(line), "%d GAMES   %ld PLAYERS", browser_screen.count, players);
 	}
 	text(font, _justify_right, &dim_color, SCREEN_LEFT, RULE_Y - 2 - line_height(font), SCREEN_RIGHT,
 		RULE_Y - 2, line);
