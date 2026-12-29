@@ -135,7 +135,10 @@ static unsigned int call_count;
 
 static void lock_take(void)
 {
-	while (InterlockedCompareExchange(&lock, 1, 0) != 0)
+	/* (the exchange is tried only when the lock is seen free: one that fails
+	its compare leaves the processor's reservation held, and Xenia stops at
+	the next one, which two threads meeting here could bring on) */
+	while (lock != 0 || InterlockedCompareExchange(&lock, 1, 0) != 0)
 		;
 }
 

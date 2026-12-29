@@ -280,10 +280,16 @@ static void loopback_socket_set(int handle, int bound)
 {
 	int index;
 
+	/* (only a slot seen to hold the value looked for is tried: an exchange
+	that fails its compare leaves the processor's reservation held, and Xenia
+	stops at the next one. The second socket bound for 127.0.0.1 did that,
+	which a split screen game makes as it starts) */
 	for (index = 0; index < MAXIMUM_LOOPBACK_SOCKETS; index++)
 	{
-		if (bound ? InterlockedCompareExchange(&loopback_sockets[index], (LONG)handle, 0) == 0 :
-			InterlockedCompareExchange(&loopback_sockets[index], 0, (LONG)handle) == (LONG)handle)
+		LONG wanted = bound ? 0 : (LONG)handle;
+
+		if (loopback_sockets[index] == wanted &&
+			InterlockedCompareExchange(&loopback_sockets[index], bound ? (LONG)handle : 0, wanted) == wanted)
 		{
 			return;
 		}
