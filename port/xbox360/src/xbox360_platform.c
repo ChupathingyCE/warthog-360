@@ -18,6 +18,7 @@ legacy table's start (delta_legacy_start, sdl_platform.c's on the desktop).
 #include "port_config.h"
 #include "delta.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,9 +208,42 @@ void platform_clipboard_set(const char *text)
 	(void)text;
 }
 
+/* (the game's error dialog: interface/ui_widget.c) */
+void display_error_text_deferred(const wchar_t *text, short local_player_index);
+void display_error_text_when_main_menu_loaded(const wchar_t *text);
+unsigned char main_menu_is_active(void);
+
+/* a message for the player (a map the game will not load, a game that could
+not be joined), from the game's thread: the console has no message box, so
+it is the menus' own error dialog, now at the main menu, or when the main
+menu is next up. The title is the log's alone (the dialog has none); blank
+lines between paragraphs become one line break, and the dialog wraps the
+rest */
 void platform_show_message(const char *title, const char *message)
 {
+	static wchar_t text[320];
+	int length = 0;
+
 	platform_log("%s: %s", title, message);
+	for (; *message && length < (int)(sizeof(text) / sizeof(text[0])) - 1; message++)
+	{
+		if (*message == '\n' || *message == '\r')
+		{
+			if (length && text[length - 1] != L'\r')
+				text[length++] = L'\r';
+		}
+		else
+			text[length++] = (wchar_t)(unsigned char)*message;
+	}
+	while (length && text[length - 1] == L'\r')
+		length--;
+	text[length] = 0;
+	if (!length)
+		return;
+	if (main_menu_is_active())
+		display_error_text_deferred(text, -1);
+	else
+		display_error_text_when_main_menu_loaded(text);
 }
 
 void platform_open_url(const char *url)
