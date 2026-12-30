@@ -668,6 +668,48 @@ static int crash_code_address(unsigned int address)
 	return address >= CRASH_CODE_LOW && address < CRASH_CODE_HIGH;
 }
 
+/* ---------- a library's breakpoint, stepped over
+
+Some libraries linked into the XEX call DebugBreak where a retail build has
+no use for it: the C runtime's invalid-parameter handlers, XGRAPHICS's
+client assert, XAudio2 and others (twi 31,r0,22: about 17 places in the
+XEX; Xenia stops on them as a host SIGTRAP, seen in a50 and c10,
+warthog-360 #67). With a debugger attached, the debugger takes the break
+first, as before. On a retail console nothing does, and it was a crash,
+often on an audio thread in the middle of a game. That one instruction, in
+the XEX's own code, is now written to the log and stepped over, as a
+debugger's "go" would do. Nothing else is: the compiler's own traps (tw
+31,0,0, "trap", after code that must never return) and a DebugBreak
+followed by one still crash as before, and the game's own halts never
+trap (halt_and_catch_fire, the port's console_exit_to_launcher). */
+
+/* twi 31,r0,22: DebugBreak */
+#define DEBUG_BREAK_INSTRUCTION 0x0FE00016U
+/* the most trap lines written; later ones are only counted */
+#define TRAP_LOGGED_MOST 8
+
+static int trap_step_over(EXCEPTION_RECORD *record, CONTEXT *context)
+{
+	static volatile LONG traps;
+	unsigned int address = (unsigned int)context->Iar;
+	LONG count;
+
+	if (record->ExceptionCode != STATUS_BREAKPOINT || !crash_code_address(address) || (address & 3) ||
+		*(volatile unsigned int *)(UINT_PTR)address != DEBUG_BREAK_INSTRUCTION)
+	{
+		return 0;
+	}
+	count = InterlockedIncrement(&traps);
+	if (count <= TRAP_LOGGED_MOST)
+	{
+		x360_log("trap: a library's breakpoint at %08x (lr %08lx, thread %lu) stepped over; %ld so far%s", address,
+			(unsigned long)context->Lr, (unsigned long)GetCurrentThreadId(), (long)count,
+			count == TRAP_LOGGED_MOST ? "; later ones are not logged" : "");
+	}
+	context->Iar = address + 4;
+	return 1;
+}
+
 static LONG WINAPI crash_filter(struct _EXCEPTION_POINTERS *information)
 {
 	static volatile LONG entered;
@@ -679,6 +721,8 @@ static LONG WINAPI crash_filter(struct _EXCEPTION_POINTERS *information)
 	unsigned int *stack, *scan;
 	int count;
 
+	if (record && context && trap_step_over(record, context))
+		return EXCEPTION_CONTINUE_EXECUTION;
 	if (InterlockedExchange(&entered, 1) || !record || !context)
 		return EXCEPTION_CONTINUE_SEARCH;
 	log_flush_now = 1;
