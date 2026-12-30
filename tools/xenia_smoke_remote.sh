@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
 		--keep) keep=1; shift ;;
 		--put) puts+=("$2"); shift 2 ;;
 		--map|--seconds|--menu-seconds|--timeout|--xenia-arg|--shots-every|--init-line) pass+=("$1" "$2"); shift 2 ;;
-		--map-again) pass+=("$1"); shift ;;
+		--map-again|--second-menu) pass+=("$1"); shift ;;
 		*) echo "$0: unknown argument $1" >&2; exit 2 ;;
 	esac
 done

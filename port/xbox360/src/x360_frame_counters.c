@@ -84,6 +84,10 @@ void x360_count_draw(void)
 		x360_frame_counters.effect_draws++;
 }
 
+/* the frames presented since the start (x360_input_pad.c's scripted
+presses last a number of them) */
+unsigned long x360_frames_presented;
+
 void x360_frame_counters_present(const char *renderer)
 {
 	struct x360_frame_counters *c = &x360_frame_counters;
@@ -91,6 +95,7 @@ void x360_frame_counters_present(const char *renderer)
 	double frames, frame_ms, renderer_ms, device_ms, present_ms, front_ms;
 	MEMORYSTATUS memory;
 
+	x360_frames_presented++;
 	frequency_read();
 	if (!period_start)
 	{
