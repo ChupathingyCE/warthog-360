@@ -167,7 +167,7 @@ void x360_https_start(void)
 {
 	/* (the first caller sets it up: the game list's thread, once the
 	network is up) */
-	if (InterlockedCompareExchange(&started, 1, 0) != 0)
+	if (started || InterlockedCompareExchange(&started, 1, 0) != 0)
 		return;
 	InitializeCriticalSection(&https_lock);
 	/* (the newest pin document, beside config.toml) */
@@ -184,7 +184,7 @@ void x360_https_table_refresh(void)
 	if (!console_https_available() || (table_asked && (LONG)(now - table_next) < 0))
 		return;
 	/* (one thread at a time: another list thread may be here already) */
-	if (InterlockedCompareExchange(&table_busy, 1, 0) != 0)
+	if (table_busy || InterlockedCompareExchange(&table_busy, 1, 0) != 0)
 		return;
 	table_asked = 1;
 	table_next = GetTickCount() + (delta_legacy_refresh() ? TABLE_REFRESH : TABLE_RETRY);
