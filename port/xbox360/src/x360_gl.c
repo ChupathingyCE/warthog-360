@@ -632,6 +632,9 @@ static void generate(GLsizei count, GLuint *names, int type, size_t size)
 		void *data = size ? calloc(1, size) : NULL;
 
 		names[index] = object_new(type, data);
+		/* (no name left: the object is not kept without one) */
+		if (!names[index])
+			free(data);
 	}
 }
 
@@ -991,8 +994,27 @@ is done (rings_next_frame) */
 static struct
 {
 	void *storage[2][RETIRED_MAXIMUM];
+	unsigned long size[2][RETIRED_MAXIMUM];
 	int count[2];
 } retired;
+
+/* Large storage the GPU is done with, kept for the next buffer of the same
+size. The game's renderer (d3d8_gl.c) orphans its 8 MB stream buffer and
+2 MB index buffer every frame, which was 10 MB of XPhysicalAlloc and
+XPhysicalFree a frame; each one now takes the storage the same buffer gave
+back two frames before, so nothing more is held than before. At most
+SPARE_MAXIMUM are kept (two frames of orphaning); low memory
+(texture_memory_check) gives them back, and so does a refused allocation
+before it asks again. */
+#define SPARE_SMALLEST (1024 * 1024)
+#define SPARE_MAXIMUM 4
+
+static struct
+{
+	void *storage[SPARE_MAXIMUM];
+	unsigned long size[SPARE_MAXIMUM];
+	int count;
+} spares;
 
 static void storage_free_now(void *storage)
 {
@@ -1000,7 +1022,31 @@ static void storage_free_now(void *storage)
 		x360_phys_free(storage);
 }
 
-static void storage_retire(void *storage)
+/* storage the GPU is done with: a spare, or freed */
+static void storage_release(void *storage, unsigned long size)
+{
+	if (!storage)
+		return;
+	if (size >= SPARE_SMALLEST && spares.count < SPARE_MAXIMUM)
+	{
+		spares.storage[spares.count] = storage;
+		spares.size[spares.count] = size;
+		spares.count++;
+		return;
+	}
+	storage_free_now(storage);
+}
+
+static void spares_free(void)
+{
+	while (spares.count)
+	{
+		spares.count--;
+		storage_free_now(spares.storage[spares.count]);
+	}
+}
+
+static void storage_retire(void *storage, unsigned long size)
 {
 	int half = gl.frame_half;
 
@@ -1013,16 +1059,41 @@ static void storage_retire(void *storage)
 
 		gpu_idle_wait();
 		for (index = 0; index < retired.count[half]; index++)
-			storage_free_now(retired.storage[half][index]);
+			storage_release(retired.storage[half][index], retired.size[half][index]);
 		retired.count[half] = 0;
 	}
-	retired.storage[half][retired.count[half]++] = storage;
+	retired.storage[half][retired.count[half]] = storage;
+	retired.size[half][retired.count[half]] = size;
+	retired.count[half]++;
 }
 
 static void *storage_allocate(unsigned long size)
 {
-	return x360_phys_alloc(X360_PHYS_BUFFER, size ? size : 1, PAGE_READWRITE |
-		(size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	void *storage;
+	int index;
+
+	if (!size)
+		size = 1;
+	for (index = 0; size >= SPARE_SMALLEST && index < spares.count; index++)
+	{
+		if (spares.size[index] == size)
+		{
+			storage = spares.storage[index];
+			spares.count--;
+			spares.storage[index] = spares.storage[spares.count];
+			spares.size[index] = spares.size[spares.count];
+			X360_COUNT(buffer_storage_reuses, 1);
+			return storage;
+		}
+	}
+	X360_COUNT(buffer_storage_made, 1);
+	storage = x360_phys_alloc(X360_PHYS_BUFFER, size, PAGE_READWRITE | (size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	if (!storage && spares.count)
+	{
+		spares_free();
+		storage = x360_phys_alloc(X360_PHYS_BUFFER, size, PAGE_READWRITE | (size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	}
+	return storage;
 }
 
 /* the CPU's writes to [data, data + size) out of its cache, for the GPU */
@@ -1201,6 +1272,8 @@ static void texture_memory_check(void)
 	}
 	if (texture_memory.pressure < 2)
 		texture_memory.pressure++;
+	/* (the spare buffer storage first: it is given back for nothing) */
+	spares_free();
 	frames = failed ? TEXTURE_MEMORY_IDLE_FRAMES_FAILED : texture_memory.pressure == 1 ?
 		TEXTURE_MEMORY_IDLE_FRAMES_FIRST : TEXTURE_MEMORY_IDLE_FRAMES_AGAIN;
 	dropped = xgpu_texture_cache_drop_idle(frames);
@@ -1347,7 +1420,7 @@ static void rings_next_frame(void)
 		int index;
 
 		for (index = 0; index < retired.count[gl.frame_half]; index++)
-			storage_free_now(retired.storage[gl.frame_half][index]);
+			storage_release(retired.storage[gl.frame_half][index], retired.size[gl.frame_half][index]);
 		retired.count[gl.frame_half] = 0;
 	}
 	gl.vertex_ring_offset = gl.frame_half * (RING_VERTEX_SIZE / 2);
@@ -1627,10 +1700,35 @@ static void texture_upload_timed(struct texture *texture, GLenum target, int lev
 	unsigned long row_bytes = (width + block - 1) / block * bytes_per_block;
 	unsigned long slice, row;
 	const unsigned char *source = data;
+	unsigned long level_width, level_height, level_depth;
 
-	if (!texture->d3d || !data || level >= texture->levels)
+	if (!texture->d3d || !data || level < 0 || level >= texture->levels)
 		return;
 	(void)format;
+	/* (texels outside the level are not the texture's to write: such an
+	upload is left out whole, since its rows would not line up cut short) */
+	level_width = level_size(texture->width, level);
+	level_height = level_size(texture->height, level);
+	level_depth = texture->target == GL_TEXTURE_3D ? level_size(texture->depth, level) : 1;
+	if (texture->compressed)
+	{
+		level_width = (level_width + 3) & ~3UL;
+		level_height = (level_height + 3) & ~3UL;
+	}
+	if (x > level_width || width > level_width - x || y > level_height || height > level_height - y ||
+		(depth ? depth : 1) > level_depth)
+	{
+		static struct log_limit outside_log;
+
+		if (log_limit_due(&outside_log))
+		{
+			x360_log("gl: an upload of %lux%lux%lu at %lu,%lu is outside level %d (%lux%lux%lu); left out "
+				"(%lu more since the last line)", width, height, depth ? depth : 1, x, y, level, level_width,
+				level_height, level_depth, outside_log.held);
+			outside_log.held = 0;
+		}
+		return;
+	}
 	for (slice = 0; slice < (depth ? depth : 1); slice++)
 	{
 		D3DLOCKED_RECT locked;
@@ -1641,20 +1739,37 @@ static void texture_upload_timed(struct texture *texture, GLenum target, int lev
 		if (texture->target == GL_TEXTURE_3D)
 		{
 			if (slice == 0)
-				IDirect3DVolumeTexture9_LockBox((D3DVolumeTexture *)texture->d3d, (UINT)level, &box, NULL, 0);
+			{
+				box.pBits = NULL;
+				if (FAILED(IDirect3DVolumeTexture9_LockBox((D3DVolumeTexture *)texture->d3d, (UINT)level, &box, NULL,
+					0)) || !box.pBits)
+				{
+					return;
+				}
+			}
 			destination = (unsigned char *)box.pBits + slice * box.SlicePitch;
 			pitch = box.RowPitch;
 		}
 		else if (texture->target == GL_TEXTURE_CUBE_MAP)
 		{
-			IDirect3DCubeTexture9_LockRect((D3DCubeTexture *)texture->d3d,
-				(D3DCUBEMAP_FACES)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X), (UINT)level, &locked, NULL, 0);
+			locked.pBits = NULL;
+			if (FAILED(IDirect3DCubeTexture9_LockRect((D3DCubeTexture *)texture->d3d,
+				(D3DCUBEMAP_FACES)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X), (UINT)level, &locked, NULL, 0)) ||
+				!locked.pBits)
+			{
+				return;
+			}
 			destination = locked.pBits;
 			pitch = locked.Pitch;
 		}
 		else
 		{
-			IDirect3DTexture9_LockRect((D3DTexture *)texture->d3d, (UINT)level, &locked, NULL, 0);
+			locked.pBits = NULL;
+			if (FAILED(IDirect3DTexture9_LockRect((D3DTexture *)texture->d3d, (UINT)level, &locked, NULL, 0)) ||
+				!locked.pBits)
+			{
+				return;
+			}
 			destination = locked.pBits;
 			pitch = locked.Pitch;
 		}
@@ -4873,7 +4988,7 @@ static void APIENTRY x360_glDeleteBuffers(GLsizei n, const GLuint *names)
 		if (!buffer)
 			continue;
 		if (!buffer->alias)
-			storage_retire(buffer->data);
+			storage_retire(buffer->data, buffer->size);
 		free(buffer);
 		objects[names[index]].type = _object_none;
 	}
@@ -4912,7 +5027,7 @@ static void APIENTRY x360_glBufferData(GLenum target, GLsizeiptr size, const voi
 		return;
 	}
 	if (!buffer->alias)
-		storage_retire(buffer->data);
+		storage_retire(buffer->data, buffer->size);
 	buffer->data = storage;
 	buffer->size = (unsigned long)size;
 	buffer->alias = FALSE;
@@ -4982,7 +5097,7 @@ void console_gl_buffer_alias(GLenum target, void *memory, unsigned long size)
 	if (!buffer)
 		return;
 	if (!buffer->alias)
-		storage_retire(buffer->data);
+		storage_retire(buffer->data, buffer->size);
 	buffer->data = memory;
 	buffer->size = size;
 	buffer->alias = TRUE;

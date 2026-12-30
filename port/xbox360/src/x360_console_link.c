@@ -2,9 +2,9 @@
 X360_CONSOLE_LINK.C
 
 Link Profile on the Xbox 360 (the game's port/console/link/console_link.h):
-the hooks it asks of the console. Its requests go to the console list's
-host over plain HTTP (x360_online_request, src/x360_online.c), on a
-short-lived thread of their own. The device key and the linked profile are
+the hooks it asks of the console. Its requests go to the site over HTTPS
+(the game's port/console/https over src/x360_https.c, the site's key
+pinned), on a short-lived thread of their own. The device key and the linked profile are
 kept beside the game: game:\delta_device.key and game:\delta_link.txt.
 Delta Peer's PROFILE carries console_profile_id() (HALO_CONSOLE_PROFILE_ID).
 */
@@ -14,11 +14,13 @@ Delta Peer's PROFILE carries console_profile_id() (HALO_CONSOLE_PROFILE_ID).
 
 #include "x360_port.h"
 #include "console_link.h"
+#include "console_https.h"
 
 int x360_online_request(const char *path, const char *body, int *status, char *reply, int reply_size);
 
-/* (the requests' frames and Monocypher's) */
-#define LINK_STACK (64 * 1024)
+/* (the requests' frames and Monocypher's, and the TLS session's arena and
+Mbed TLS's frames: console_https.h) */
+#define LINK_STACK (64 * 1024 + CONSOLE_HTTPS_STACK_SIZE)
 
 static CRITICAL_SECTION link_lock;
 static int link_started;
@@ -80,6 +82,17 @@ static void link_log(const char *text)
 	x360_log("%s", text);
 }
 
+/* a request over HTTPS (console_link.h's https_request): 1 if an answer
+came. One that fails the site's key or name check gets no answer, and
+nothing is sent another way */
+static int link_https_request(const char *path, const char *body, int *status, char *reply, int reply_size)
+{
+	if (reply_size <= 0 || !x360_network_start())
+		return 0;
+	x360_https_start();
+	return console_https_site_request(path, body, status, reply, reply_size);
+}
+
 static const struct console_link_port x360_link_port =
 {
 	"xbox360",
@@ -87,8 +100,8 @@ static const struct console_link_port x360_link_port =
 	"game:\\delta_device.key",
 	"game:\\delta_link.txt",
 	x360_online_request,
-	/* (no TLS on the console yet) */
-	NULL,
+	/* (used in place of the plain request) */
+	link_https_request,
 	link_start_thread,
 	link_enter,
 	link_leave,
