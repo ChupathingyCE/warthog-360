@@ -40,6 +40,9 @@ draw in the frame had copied out already, and their bytes */
 	unsigned long constant_reuses, constant_reused_bytes;
 	/* shaders compiled or read from the drive in the period */
 	unsigned long shaders_made;
+	/* the GL layer's buffer storage in the period: allocated, and taken
+	from what the GPU was done with (x360_gl.c's spares) */
+	unsigned long buffer_storage_made, buffer_storage_reuses;
 	/* the game's locks that asked whether the GPU still reads the memory
 	(xbox360_gpu_hooks.c): all of them, those on memory some draw read in
 	place, those busy (given other storage), those that waited for the GPU */

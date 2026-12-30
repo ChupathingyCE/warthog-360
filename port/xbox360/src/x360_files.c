@@ -232,6 +232,19 @@ int posix_is_link(const char *path)
 	return 0;
 }
 
+/* (as on Windows: an empty folder or a file; with no links here, the game's
+disc image import never asks) */
+int posix_remove_link(const char *path)
+{
+	char console_path[MAX_PATH];
+
+	x360_path(path, console_path, sizeof(console_path));
+	if (RemoveDirectoryA(console_path) || DeleteFileA(console_path))
+		return 0;
+	errno = x360_errno_from_error(GetLastError());
+	return -1;
+}
+
 int posix_rename_directory(const char *from, const char *to)
 {
 	char console_from[MAX_PATH], console_to[MAX_PATH];
@@ -277,6 +290,19 @@ int posix_replace_file(const char *from, const char *to)
 		return -1;
 	}
 	return 0;
+}
+
+/* the name a file is written under before posix_replace_file puts it in
+place: the console runs one game, so no process number (as the desktops add) */
+int posix_temporary_path(const char *path, char *temporary, posix_ulong size)
+{
+	int length;
+
+	if (size == 0)
+		return 0;
+	length = _snprintf(temporary, size - 1, "%s.new", path);
+	temporary[size - 1] = '\0';
+	return length > 0 && (posix_ulong)length < size - 1;
 }
 
 int posix_make_directory(const char *path)

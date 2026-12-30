@@ -11,9 +11,15 @@ waits on them:
    sends to the console's address), read back.
 4. HTTP: GET /v1/console/games?coop=1&packs=1 over HTTPS from
    stats.chupathingy.org (x360_https.c, the site's key pinned), or, when
-   that fails, over plain HTTP/1.0 from warthog.milenko.org, as the original
-   Xbox asks for it, parsed; the list is the Multiplayer menu's ONLINE GAMES
+   the site is not reached that way, over plain HTTP/1.0 from
+   warthog.milenko.org, as the original Xbox asks for it, parsed (a key or
+   a name refused ends the fetch: no list is taken); the list is the Multiplayer menu's ONLINE GAMES
    (game/x360_browser_screen.c).
+
+With network.online off in config.toml the list and the signed table are
+never fetched: the thread waits for the game to read its settings, runs the
+self-test (this console only), and goes no further. Settings never read
+count as off, and a list waiting to try again stops once it is turned off.
 
 Each step is one line in game:\port.txt and on the debug channel ("net
 test: ..."). Never an address: only its kind, as x360_net.c logs them.
@@ -38,11 +44,17 @@ The same thread then fetches the signed legacy table when it is due
 /* (the game's network_distributed.c) the messages turned to the PC's byte order and
 back, against the PC's bytes; the count that differ */
 long network_wire_self_test(char *report, long report_size);
+/* (the game's port_config.c) */
+int config_loaded_yet(void);
+int config_boolean(const char *name);
 
 #define FETCH_TIMEOUT 15000
 #define ATTEMPTS 3
 #define RETRY_WAIT 10000
 #define ECHO_WAIT 2000
+/* how long the first fetch waits for the game to read config.toml, then
+reads it itself */
+#define SETTINGS_WAIT 60000
 /* the response's buffer and the fetch's frames, CONSOLE_HTTPS_STACK_SIZE
 more the TLS session's arena and Mbed TLS's frames, and
 DELTA_REFRESH_STACK_SIZE the signed table's document */
@@ -53,7 +65,9 @@ enum
 	_list_idle,
 	_list_fetching,
 	_list_done,
-	_list_failed
+	_list_failed,
+	/* not fetched: network.online is off */
+	_list_off
 };
 
 /* the fetch's thread writes fetched, then the state (an interlocked store,
@@ -293,7 +307,8 @@ static int udp_echo(DWORD *milliseconds, const char **failure)
 
 /* the list over HTTPS from the site (its key pinned: the game's
 docs/console-https.md): GAME_LIST_OK and the list, or another result and
-the plain HTTP list is asked instead */
+the plain HTTP list is asked instead, unless the server's key or name was
+refused (GAME_LIST_ERROR_UNCHECKED: the fetch ends) */
 static int fetch_https(char *buffer, int test)
 {
 	struct game_list_response response;
@@ -305,12 +320,13 @@ static int fetch_https(char *buffer, int test)
 		&received, FETCH_TIMEOUT);
 	if (result != CONSOLE_HTTPS_OK)
 	{
-		x360_log("game list: HTTPS: %s; asking over plain HTTP", console_https_error_string(result));
-		/* (a key or a name refused is refused again: plain HTTP for the rest
-		of this run) */
-		if (result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME)
-			https_refused = 1;
-		return GAME_LIST_ERROR_CONNECT;
+		/* (a key or a name refused: the server is not the list's as far as
+		this console can tell, and no list is taken from it, over plain HTTP
+		either) */
+		https_refused = result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME;
+		x360_log("game list: HTTPS: %s; %s", console_https_error_string(result),
+			https_refused ? "no list this time" : "asking over plain HTTP");
+		return https_refused ? game_list_after_https(1) : GAME_LIST_ERROR_CONNECT;
 	}
 	result = game_list_parse_response(buffer, received, &response);
 	if (result != GAME_LIST_OK)
@@ -341,12 +357,15 @@ static int fetch_once(char *buffer, int test, int attempt)
 	list_secure = 0;
 	/* (HTTPS first, on each refresh's first try; a list that came over it
 	ends the fetch, anything else falls back) */
-	if (attempt == 1 && !https_refused && console_https_available())
+	if (attempt == 1 && console_https_available())
 	{
+		https_refused = 0;
 		result = fetch_https(buffer, test);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			return result;
 	}
+	if (https_refused)
+		return game_list_after_https(1);
 	start = GetTickCount();
 	address = posix_resolve_ipv4(GAME_LIST_HOST);
 	if (test)
@@ -410,6 +429,24 @@ static void self_test(void)
 		x360_log("net test: UDP to this console's own port FAILED: %s", failure);
 }
 
+/* network.online, once the game has read its settings (the thread starts
+before it does). Settings still unread after SETTINGS_WAIT count as off:
+before they are read, network.online is only its default, not the
+player's choice. */
+static int online_allowed(void)
+{
+	DWORD start = GetTickCount();
+
+	while (!config_loaded_yet() && GetTickCount() - start < SETTINGS_WAIT)
+		Sleep(100);
+	if (!config_loaded_yet())
+	{
+		x360_log("game list: settings not read after %d s; internet play counts as off", SETTINGS_WAIT / 1000);
+		return 0;
+	}
+	return config_boolean("network.online");
+}
+
 static DWORD WINAPI online_thread(LPVOID parameter)
 {
 	/* (the stack's: 10 KB the thread has no other use for) */
@@ -422,6 +459,13 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 		self_tested = 1;
 		self_test();
 	}
+	if (!online_allowed())
+	{
+		if (test)
+			x360_log("net test: done (network.online is off: no DNS or HTTP test)");
+		set_state(_list_off);
+		return 0;
+	}
 	if (!x360_network_start())
 	{
 		list_error = GAME_LIST_ERROR_CONNECT;
@@ -429,12 +473,22 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 		return 0;
 	}
 	x360_https_start();
-	x360_log("game list: getting %s%s", https_refused ? "http://" GAME_LIST_HOST : "https://" CONSOLE_HTTPS_SITE,
-		GAME_LIST_PATH);
+	x360_log("game list: getting %s%s",
+		console_https_available() ? "https://" CONSOLE_HTTPS_SITE : "http://" GAME_LIST_HOST, GAME_LIST_PATH);
 	for (attempt = 1; attempt <= ATTEMPTS; attempt++)
 	{
+		/* (internet play turned off while the list waited to try again:
+		no more tries) */
+		if (attempt > 1 && !config_boolean("network.online"))
+		{
+			x360_log("game list: internet play was turned off; no more tries");
+			if (test)
+				x360_log("net test: done");
+			set_state(_list_off);
+			return 0;
+		}
 		result = fetch_once(buffer, test && attempt == 1, attempt);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
 		x360_log("game list: try %d of %d: %s", attempt, ATTEMPTS, game_list_error_string(result));
 		if (attempt < ATTEMPTS)
@@ -449,8 +503,9 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 	shown_secure_next = list_secure;
 	set_state(result == GAME_LIST_OK ? _list_done : _list_failed);
 	/* (the signed legacy table, when it is due: after the list, so that the
-	list is never held up by it) */
-	x360_https_table_refresh();
+	list is never held up by it; not once internet play is off) */
+	if (config_boolean("network.online"))
+		x360_https_table_refresh();
 	return 0;
 }
 
@@ -512,10 +567,20 @@ static void take(void)
 {
 	LONG state = list_state;
 
-	if (list_taken || (state != _list_done && state != _list_failed))
+	if (list_taken || (state != _list_done && state != _list_failed && state != _list_off))
 		return;
 	X360_LWSYNC();
 	list_taken = 1;
+	if (state == _list_off)
+	{
+		static int off_logged;
+
+		if (!off_logged)
+			x360_log("game list: not fetched (network.online is off)");
+		off_logged = 1;
+		shown_state = X360_GAME_LIST_OFF;
+		return;
+	}
 	if (state == _list_failed)
 	{
 		shown_error = list_error;
@@ -550,4 +615,9 @@ int x360_game_list_state(void)
 const char *x360_game_list_error(void)
 {
 	return game_list_error_string(shown_error);
+}
+
+int x360_game_list_unchecked(void)
+{
+	return shown_error == GAME_LIST_ERROR_UNCHECKED;
 }

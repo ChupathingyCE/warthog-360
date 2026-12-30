@@ -760,6 +760,14 @@ char *getenv(const char *name)
 	return NULL;
 }
 
+/* (and nothing sets one: the game clears a variable it has read) */
+int _putenv_s(const char *name, const char *value)
+{
+	(void)name;
+	(void)value;
+	return 0;
+}
+
 int setenv(const char *name, const char *value, int overwrite)
 {
 	int index, free_index = -1;
