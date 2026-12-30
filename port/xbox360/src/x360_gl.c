@@ -994,8 +994,27 @@ is done (rings_next_frame) */
 static struct
 {
 	void *storage[2][RETIRED_MAXIMUM];
+	unsigned long size[2][RETIRED_MAXIMUM];
 	int count[2];
 } retired;
+
+/* Large storage the GPU is done with, kept for the next buffer of the same
+size. The game's renderer (d3d8_gl.c) orphans its 8 MB stream buffer and
+2 MB index buffer every frame, which was 10 MB of XPhysicalAlloc and
+XPhysicalFree a frame; each one now takes the storage the same buffer gave
+back two frames before, so nothing more is held than before. At most
+SPARE_MAXIMUM are kept (two frames of orphaning); low memory
+(texture_memory_check) gives them back, and so does a refused allocation
+before it asks again. */
+#define SPARE_SMALLEST (1024 * 1024)
+#define SPARE_MAXIMUM 4
+
+static struct
+{
+	void *storage[SPARE_MAXIMUM];
+	unsigned long size[SPARE_MAXIMUM];
+	int count;
+} spares;
 
 static void storage_free_now(void *storage)
 {
@@ -1003,7 +1022,31 @@ static void storage_free_now(void *storage)
 		x360_phys_free(storage);
 }
 
-static void storage_retire(void *storage)
+/* storage the GPU is done with: a spare, or freed */
+static void storage_release(void *storage, unsigned long size)
+{
+	if (!storage)
+		return;
+	if (size >= SPARE_SMALLEST && spares.count < SPARE_MAXIMUM)
+	{
+		spares.storage[spares.count] = storage;
+		spares.size[spares.count] = size;
+		spares.count++;
+		return;
+	}
+	storage_free_now(storage);
+}
+
+static void spares_free(void)
+{
+	while (spares.count)
+	{
+		spares.count--;
+		storage_free_now(spares.storage[spares.count]);
+	}
+}
+
+static void storage_retire(void *storage, unsigned long size)
 {
 	int half = gl.frame_half;
 
@@ -1016,16 +1059,41 @@ static void storage_retire(void *storage)
 
 		gpu_idle_wait();
 		for (index = 0; index < retired.count[half]; index++)
-			storage_free_now(retired.storage[half][index]);
+			storage_release(retired.storage[half][index], retired.size[half][index]);
 		retired.count[half] = 0;
 	}
-	retired.storage[half][retired.count[half]++] = storage;
+	retired.storage[half][retired.count[half]] = storage;
+	retired.size[half][retired.count[half]] = size;
+	retired.count[half]++;
 }
 
 static void *storage_allocate(unsigned long size)
 {
-	return x360_phys_alloc(X360_PHYS_BUFFER, size ? size : 1, PAGE_READWRITE |
-		(size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	void *storage;
+	int index;
+
+	if (!size)
+		size = 1;
+	for (index = 0; size >= SPARE_SMALLEST && index < spares.count; index++)
+	{
+		if (spares.size[index] == size)
+		{
+			storage = spares.storage[index];
+			spares.count--;
+			spares.storage[index] = spares.storage[spares.count];
+			spares.size[index] = spares.size[spares.count];
+			X360_COUNT(buffer_storage_reuses, 1);
+			return storage;
+		}
+	}
+	X360_COUNT(buffer_storage_made, 1);
+	storage = x360_phys_alloc(X360_PHYS_BUFFER, size, PAGE_READWRITE | (size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	if (!storage && spares.count)
+	{
+		spares_free();
+		storage = x360_phys_alloc(X360_PHYS_BUFFER, size, PAGE_READWRITE | (size >= 1024 * 1024 ? MEM_LARGE_PAGES : 0));
+	}
+	return storage;
 }
 
 /* the CPU's writes to [data, data + size) out of its cache, for the GPU */
@@ -1204,6 +1272,8 @@ static void texture_memory_check(void)
 	}
 	if (texture_memory.pressure < 2)
 		texture_memory.pressure++;
+	/* (the spare buffer storage first: it is given back for nothing) */
+	spares_free();
 	frames = failed ? TEXTURE_MEMORY_IDLE_FRAMES_FAILED : texture_memory.pressure == 1 ?
 		TEXTURE_MEMORY_IDLE_FRAMES_FIRST : TEXTURE_MEMORY_IDLE_FRAMES_AGAIN;
 	dropped = xgpu_texture_cache_drop_idle(frames);
@@ -1350,7 +1420,7 @@ static void rings_next_frame(void)
 		int index;
 
 		for (index = 0; index < retired.count[gl.frame_half]; index++)
-			storage_free_now(retired.storage[gl.frame_half][index]);
+			storage_release(retired.storage[gl.frame_half][index], retired.size[gl.frame_half][index]);
 		retired.count[gl.frame_half] = 0;
 	}
 	gl.vertex_ring_offset = gl.frame_half * (RING_VERTEX_SIZE / 2);
@@ -4918,7 +4988,7 @@ static void APIENTRY x360_glDeleteBuffers(GLsizei n, const GLuint *names)
 		if (!buffer)
 			continue;
 		if (!buffer->alias)
-			storage_retire(buffer->data);
+			storage_retire(buffer->data, buffer->size);
 		free(buffer);
 		objects[names[index]].type = _object_none;
 	}
@@ -4957,7 +5027,7 @@ static void APIENTRY x360_glBufferData(GLenum target, GLsizeiptr size, const voi
 		return;
 	}
 	if (!buffer->alias)
-		storage_retire(buffer->data);
+		storage_retire(buffer->data, buffer->size);
 	buffer->data = storage;
 	buffer->size = (unsigned long)size;
 	buffer->alias = FALSE;
@@ -5027,7 +5097,7 @@ void console_gl_buffer_alias(GLenum target, void *memory, unsigned long size)
 	if (!buffer)
 		return;
 	if (!buffer->alias)
-		storage_retire(buffer->data);
+		storage_retire(buffer->data, buffer->size);
 	buffer->data = memory;
 	buffer->size = size;
 	buffer->alias = TRUE;
