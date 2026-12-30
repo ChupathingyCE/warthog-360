@@ -329,10 +329,15 @@ static void datagram_socket_set(int handle, int open)
 {
 	int index;
 
+	/* (only a slot seen to hold the value looked for is tried: an exchange
+	that fails its compare leaves the processor's reservation held, and Xenia
+	stops at the next one) */
 	for (index = 0; handle && index < MAXIMUM_DATAGRAM_SOCKETS; index++)
 	{
-		if (open ? InterlockedCompareExchange(&datagram_sockets[index], (LONG)handle, 0) == 0 :
-			InterlockedCompareExchange(&datagram_sockets[index], 0, (LONG)handle) == (LONG)handle)
+		LONG wanted = open ? 0 : (LONG)handle;
+
+		if (datagram_sockets[index] == wanted &&
+			InterlockedCompareExchange(&datagram_sockets[index], open ? (LONG)handle : 0, wanted) == wanted)
 		{
 			break;
 		}
