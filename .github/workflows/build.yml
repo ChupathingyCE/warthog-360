@@ -154,17 +154,20 @@ jobs:
       # tag_byte_swap_tables.c) are the ones its tag_swap_generate.py makes
       # from this build's game units: a game change that moves a tag
       # structure's field, with the tables left as they were, reads that
-      # field in the wrong byte order on the console. A warning for now:
-      # the pinned game's tables still differ (they are made again in the
-      # game's #3283); once the pin has that, and this runner's output is
-      # the same as the game's, the step fails the build instead
+      # field in the wrong byte order on the console. The tables are
+      # compared without their comments (the structures a comment names
+      # can differ from one compiler to another, the numbers do not). A
+      # difference fails the build; a generator that does not finish only
+      # warns
       - name: The tag swap tables are the game's
         run: |
+          strip() { sed -e 's#/\*.*\*/##' -e 's/[[:space:]]*$//' "$1"; }
           if ! python3 chupathingyce/tools/tag_swap_generate.py --build . --output build/tag_swap_tables_now.c; then
             echo "::warning::tools/tag_swap_generate.py did not finish: the tag swap tables were not checked"
-          elif ! cmp -s build/tag_swap_tables_now.c chupathingyce/port/console/game/tag_byte_swap_tables.c; then
-            diff -u chupathingyce/port/console/game/tag_byte_swap_tables.c build/tag_swap_tables_now.c | head -40 || true
-            echo "::warning::the game's tag swap tables are not what tools/tag_swap_generate.py makes from this build: make them again in the game (python3 chupathingyce/tools/tag_swap_generate.py --build . in a configured Xbox 360 build)"
+          elif ! cmp -s <(strip chupathingyce/port/console/game/tag_byte_swap_tables.c) <(strip build/tag_swap_tables_now.c); then
+            diff -u <(strip chupathingyce/port/console/game/tag_byte_swap_tables.c) <(strip build/tag_swap_tables_now.c) | head -40 || true
+            echo "::error::the game's tag swap tables are not what tools/tag_swap_generate.py makes from this build: make them again in the game (python3 chupathingyce/tools/tag_swap_generate.py --build . in a configured Xbox 360 build)"
+            exit 1
           fi
 
       # (oxdklink reads LLD for the linker and LLVM_PREFIX for llvm-ar: the
