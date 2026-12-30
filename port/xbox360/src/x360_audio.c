@@ -222,6 +222,15 @@ unsigned int *SDL_GetAudioPlaybackDevices(int *count)
 	return NULL;
 }
 
+/* (and no microphone in the list: Audio Setup's Microphone row and voice
+chat take the default, which the console has none of) */
+unsigned int *SDL_GetAudioRecordingDevices(int *count)
+{
+	if (count)
+		*count = 0;
+	return NULL;
+}
+
 const char *SDL_GetAudioDeviceName(unsigned int device)
 {
 	(void)device;
