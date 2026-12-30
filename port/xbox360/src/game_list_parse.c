@@ -8,7 +8,8 @@ and nothing is copied without its destination's size. A response or list
 cut short is an error, never a guess.
 
 The original Xbox's (ChupathingyCE/warthog-xbox, port/xbox/src/
-xbox_game_list_parse.c), unchanged but for its header's name.
+xbox_game_list_parse.c), with this console's list filter
+(all, multiplayer, co-op) beside its join rule.
 */
 
 #include <string.h>
@@ -430,6 +431,7 @@ static int parse_game(const char *line, unsigned long length, struct game_list_g
 	game->players = (short)players;
 	game->maximum_players = (short)maximum_players;
 	game->version = (unsigned short)version;
+	game->delta = count >= 13 && sizes[12] == 5 && !memcmp(fields[12], "delta", 5);
 	return 1;
 }
 
