@@ -18,7 +18,8 @@ waits on them:
 
 With network.online off in config.toml the list and the signed table are
 never fetched: the thread waits for the game to read its settings, runs the
-self-test (this console only), and goes no further.
+self-test (this console only), and goes no further. Settings never read
+count as off, and a list waiting to try again stops once it is turned off.
 
 Each step is one line in game:\port.txt and on the debug channel ("net
 test: ..."). Never an address: only its kind, as x360_net.c logs them.
@@ -429,13 +430,20 @@ static void self_test(void)
 }
 
 /* network.online, once the game has read its settings (the thread starts
-before it does) */
+before it does). Settings still unread after SETTINGS_WAIT count as off:
+before they are read, network.online is only its default, not the
+player's choice. */
 static int online_allowed(void)
 {
 	DWORD start = GetTickCount();
 
 	while (!config_loaded_yet() && GetTickCount() - start < SETTINGS_WAIT)
 		Sleep(100);
+	if (!config_loaded_yet())
+	{
+		x360_log("game list: settings not read after %d s; internet play counts as off", SETTINGS_WAIT / 1000);
+		return 0;
+	}
 	return config_boolean("network.online");
 }
 
@@ -469,6 +477,16 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 		console_https_available() ? "https://" CONSOLE_HTTPS_SITE : "http://" GAME_LIST_HOST, GAME_LIST_PATH);
 	for (attempt = 1; attempt <= ATTEMPTS; attempt++)
 	{
+		/* (internet play turned off while the list waited to try again:
+		no more tries) */
+		if (attempt > 1 && !config_boolean("network.online"))
+		{
+			x360_log("game list: internet play was turned off; no more tries");
+			if (test)
+				x360_log("net test: done");
+			set_state(_list_off);
+			return 0;
+		}
 		result = fetch_once(buffer, test && attempt == 1, attempt);
 		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
@@ -485,8 +503,9 @@ static DWORD WINAPI online_thread(LPVOID parameter)
 	shown_secure_next = list_secure;
 	set_state(result == GAME_LIST_OK ? _list_done : _list_failed);
 	/* (the signed legacy table, when it is due: after the list, so that the
-	list is never held up by it) */
-	x360_https_table_refresh();
+	list is never held up by it; not once internet play is off) */
+	if (config_boolean("network.online"))
+		x360_https_table_refresh();
 	return 0;
 }
 
