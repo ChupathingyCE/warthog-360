@@ -158,7 +158,7 @@ GAME_FLAGS = [
 
 # the menus' map list and the Xbox map packs (maps_<pack>: Halo CE+), as the
 # original Xbox and the desktop builds have them (the game's
-# port/linux/game/ui_map_list.c, map_packs.c); the console list's packs=1
+# port/common/ui/game/ui_map_list.c, map_packs.c); the console list's packs=1
 MAP_LIST_DEFINES = ["-DHALO_MAP_LIST"]
 
 # Delta Peer as a client, as the original Xbox has it (the game's
@@ -261,9 +261,10 @@ REPLACED_PLATFORM_SOURCES = {
 # switch, which reads it
 HTTPS_PLATFORM_SOURCES = {"delta.c", "delta_peer_game.c"}
 # the console's units that call the client: the client itself
-# (x360_https.c) and the game list (x360_online.c, which sizes its thread
-# by delta.h's DELTA_REFRESH_STACK_SIZE)
-HTTPS_CONSOLE_SOURCES = {"x360_https.c", "x360_online.c"}
+# (x360_https.c), the game list (x360_online.c, which sizes its thread
+# by delta.h's DELTA_REFRESH_STACK_SIZE) and Link Profile's requests
+# (x360_console_link.c)
+HTTPS_CONSOLE_SOURCES = {"x360_https.c", "x360_online.c", "x360_console_link.c"}
 # the console's copies of the maps' swapped tags (x360_map_swap_cache.c),
 # which see the game's port/console/include for what the game hands over
 MAP_CACHE_CONSOLE_SOURCES = {"x360_map_swap_cache.c"}
@@ -381,9 +382,6 @@ def configure_inputs(port: ConsolePort) -> List[Path]:
         port.path("src"),
         port.path("include"),
         game / CONSOLE_DIR / "include",
-        game / CONSOLE_DIR / "game",
-        game / LINUX_DIR / "src",
-        game / LINUX_DIR / "game",
     ]
 
 
@@ -658,30 +656,33 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
     for source, flags in port.game_units(sln, config):
         if port.game_relative(source) not in excluded:
             add_object(source, " ".join([game_cflags, *flags]), [*implicit_common, semantics_header])
-    for source in sorted((game / config["game_sources"]).glob("*.c")):
+    # (the game's units by their set in its module manifest, tools/modules.txt,
+    # wherever they are: the port's game units, port/linux/game's)
+    for source in port.console_units("port-game"):
         add_object(source, game_cflags, [*implicit_common, semantics_header])
     # the consoles' shared game code: the maps' byte order
-    for source in sorted((game / CONSOLE_DIR / "game").glob("*.c")):
+    for source in port.console_units("console-game"):
         add_object(source, game_cflags, [*implicit_common, semantics_header])
     # the port's own game code: ONLINE GAMES (game/x360_browser_screen.c)
     for source in sorted((PORT_DIR / "game").glob("*.c")):
         add_object(source, game_cflags, [*implicit_common, semantics_header, PORT_DIR / "include" / "x360_game_list.h"])
     # Link Profile's panel over ONLINE GAMES (the game's port/console/link)
-    add_object(game / CONSOLE_LINK_DIR / "console_link_panel.c", game_cflags, [*implicit_common, semantics_header])
+    add_object(port.manifest().find("console_link_panel.c"), game_cflags, [*implicit_common, semantics_header])
     game_objects = objects[game_objects_start:]
 
     platform_objects_start = len(objects)
     # (HTTPS: the client's header on the line, HALO_CONSOLE_HTTPS defined)
     https_platform_cflags = " ".join([platform_cflags, "-DHALO_CONSOLE_HTTPS", *console_https_flags(game)])
-    for source in sorted((game / LINUX_DIR / "src").glob("*.c")):
+    # (the platform layer: port/linux/src's units)
+    for source in port.console_units("platform"):
         if source.name in REPLACED_PLATFORM_SOURCES:
             continue
         add_object(source, https_platform_cflags if source.name in HTTPS_PLATFORM_SOURCES else platform_cflags,
                    [*implicit_common, platform_semantics_header])
     # Link Profile with the console's own key, over src/x360_console_link.c's hooks
-    add_object(game / CONSOLE_LINK_DIR / "console_link.c", platform_cflags, [*implicit_common, platform_semantics_header])
+    add_object(port.manifest().find("console_link.c"), platform_cflags, [*implicit_common, platform_semantics_header])
     # the C runtime's file functions with Xbox paths, as on Windows
-    add_object(game / WINDOWS_DIR / "src" / "windows_crt.c", platform_cflags,
+    add_object(port.manifest().find("windows_crt.c"), platform_cflags,
                [*implicit_common, platform_semantics_header])
     # the console's own units (x360_*.c, over its SDK), and the platform
     # layer's units the port stands in for (the dedicated server's few SDL

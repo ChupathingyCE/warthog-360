@@ -133,4 +133,12 @@ halo_msvc_semantics.h makes those with external linkage weak. */
 #include "halo_linux_source_fixups.h"
 #endif
 
+/* the engine's calls into a game mode this console builds without: nothing
+(the game's header, in a game that has it; as halo_linux_prefix.h) */
+#if defined(__has_include)
+#if __has_include("halo2_hooks.h")
+#include "halo2_hooks.h"
+#endif
+#endif
+
 #endif /* __HALO_XBOX360_PREFIX_H */

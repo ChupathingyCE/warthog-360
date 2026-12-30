@@ -16,6 +16,8 @@
 #                                (shader_cache_test.c), and that the
 #                                translator's stamp is x360_glsl.c's and
 #                                the pack's GLSL index this translator's,
+#                                and that the game's shader translators are
+#                                the ones the pack was made from,
 #                                and that display.gamma's table is right
 #                                (gamma_table_test.c), and that a map's
 #                                swapped copy is used only for its own map,
@@ -147,6 +149,24 @@ grep -q "^#define X360_GLSL_TRANSLATOR \"$stamp\"\$" port/xbox360/src/x360_shade
 		"port/xbox360/shaders/glsl_index.txt)" >&2
 	exit 1
 }
+# the pack was made from this game's shader text. The game's translators
+# write the GLSL the pack is keyed by, so a game whose translators changed
+# since the pack was made may write other text, and the console then finds
+# no shader in the pack and compiles each one at its first draw (a freeze of
+# about a quarter of a second each). port/xbox360/shaders/game_translators.txt
+# has each translator's stamp from when the pack was made
+# (tools/xbox360_shader_cache.sh writes it)
+while read -r recorded file; do
+	case $recorded in ''|'#'*) continue ;; esac
+	now=$(python3 tools/xbox360_shader_pack.py stamp "$G/$file")
+	[ "$now" = "$recorded" ] || {
+		echo "$0: the game's $file changed since the shader pack was made ($recorded then, $now now)." \
+			"Run a map in Xenia with the pack (tools/xenia_smoke.sh) and count \"(not in the shader pack)\"" \
+			"in its port.txt: if there is none, the text is the same, and" \
+			"tools/xbox360_shader_cache.sh --stamp-only writes the new stamps; otherwise make the pack again" >&2
+		exit 1
+	}
+done < port/xbox360/shaders/game_translators.txt
 "$OUT/shader_cache_test" port/xbox360/shaders
 # the GLSL index the pack carries is this translator's (shader_cache_test
 # --index makes it)
@@ -162,4 +182,20 @@ cmp -s "$OUT/glsl_index.txt" port/xbox360/shaders/glsl_index.txt || {
 # HLSL and by its GLSL
 python3 tools/xbox360_shader_pack.py pack port/xbox360/shaders "$OUT/shader_pack.bin"
 "$OUT/shader_cache_test" port/xbox360/shaders "$OUT/shader_pack.bin"
+# Link Profile asks the site over HTTPS, on a thread whose stack has room
+# for the TLS session (x360_console_link.c)
+grep -q '^	link_https_request,$' port/xbox360/src/x360_console_link.c &&
+	grep -q '^#define LINK_STACK (64 \* 1024 + CONSOLE_HTTPS_STACK_SIZE)$' port/xbox360/src/x360_console_link.c || {
+	echo "$0: Link Profile does not ask over HTTPS, or its thread has no room for it" >&2
+	exit 1
+}
+# a list server whose key or name is refused over HTTPS ends the fetch: the
+# plain list is not asked (x360_online.c, game_list_parse.c)
+$CC -Wall -Wextra -Werror $SAN -Iport/xbox360/include port/xbox360/tests/list_check_test.c \
+	port/xbox360/src/game_list_parse.c -o "$OUT/list_check_test"
+"$OUT/list_check_test"
+grep -q 'game_list_after_https(1)' port/xbox360/src/x360_online.c && ! grep -q 'plain HTTP for the rest' port/xbox360/src/x360_online.c || {
+	echo "$0: a list server refused over HTTPS must end the fetch" >&2
+	exit 1
+}
 echo "$0: ok"
